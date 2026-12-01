@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity, ArrowLeft, BarChart3, Check, CheckCircle2, ChevronRight,
+  Activity, BarChart3, Check, CheckCircle2, ChevronRight,
   Clock3, Dumbbell, HeartPulse, History, Loader2, Pencil, Play,
   Plus, Save, ShieldCheck, Trash2, X
 } from "lucide-react";
@@ -78,6 +78,8 @@ export default function CuideSePage() {
   const [active, setActive] = useState<WorkoutSession | null>(null);
   const [sessionSets, setSessionSets] = useState<WorkoutSet[]>([]);
   const [selectedRoutine, setSelectedRoutine] = useState<string | null>(null);
+  const [editingRoutine, setEditingRoutine] = useState<string | null>(null);
+  const [routineForm, setRoutineForm] = useState({ title: "", description: "" });
   const [titleDraft, setTitleDraft] = useState("");
   const [descriptionDraft, setDescriptionDraft] = useState("");
   const [newExercise, setNewExercise] = useState<ExerciseDraft>(emptyExercise);
@@ -143,7 +145,6 @@ export default function CuideSePage() {
   };
 
   const ownExercises = (routineId: string) => exercises.filter(e => e.routine_id === routineId);
-  const activeRoutine = routines.find(r => r.id === active?.routine_id);
   const activeExercises = active ? ownExercises(active.routine_id || "") : [];
   const sessionExerciseIds = Array.from(new Set(sessionSets.map(s => s.exercise_id)));
   const sessionSections = sessionExerciseIds.map(id => ({
@@ -226,6 +227,17 @@ export default function CuideSePage() {
       setTitleDraft(""); setDescriptionDraft(""); setSelectedRoutine(data.id);
       await reload();
       setNotice("Treino criado. Agora adicione os exercícios.");
+    });
+  }
+
+  async function updateRoutine() {
+    if (!uid || !editingRoutine || !routineForm.title.trim()) { setError("Informe um nome válido para o treino."); return; }
+    await run(async () => {
+      const { error: e } = await supabase.from("cuidese_routines")
+        .update({ title: routineForm.title.trim(), description: routineForm.description.trim() })
+        .eq("id", editingRoutine).eq("owner_id", uid);
+      if (e) throw e;
+      setEditingRoutine(null); await reload();
     });
   }
 
@@ -319,6 +331,16 @@ export default function CuideSePage() {
       }
       await reload(); setTab("hoje");
       setNotice("Treino iniciado! Registre uma série de cada vez.");
+    });
+  }
+
+  async function cancelWorkout() {
+    if (!uid || !active || !window.confirm("Descartar este treino em andamento? As séries registradas nesta sessão serão apagadas.")) return;
+    await run(async () => {
+      const { error: e } = await supabase.from("cuidese_sessions").delete().eq("id", active.id).eq("owner_id", uid);
+      if (e) throw e;
+      setRestRemaining(0); await reload();
+      setNotice("Treino descartado.");
     });
   }
 
@@ -418,7 +440,7 @@ export default function CuideSePage() {
 
       {active ? <section className="space-y-4">
         <div className={panel}>
-          <div className="flex items-center gap-2 text-sm text-[#A11C27]"><Play size={16}/> Em andamento</div>
+          <div className="flex items-center justify-between gap-2 text-sm text-[#A11C27]"><span className="flex items-center gap-2"><Play size={16}/> Em andamento</span><button className="text-xs font-semibold text-slate-500 underline" onClick={cancelWorkout} disabled={busy}>Descartar</button></div>
           <h2 className="mt-1 text-xl font-bold text-[#1E293F]">{active.routine_title}</h2>
           <p className="mt-1 text-xs text-slate-500">Iniciado em {formatDay(active.started_at)}. Você pode sair do CRM e continuar depois.</p>
           <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-[#A11C27] transition-all" style={{ width: (totalSets ? doneSets * 100 / totalSets : 0) + "%" }} /></div>
@@ -479,9 +501,15 @@ export default function CuideSePage() {
             <div><h3 className="font-bold text-[#1E293F]">{r.title}</h3><p className="text-xs text-slate-500">{r.description || "Sem descrição"} · {ownExercises(r.id).length} exercícios</p></div>
             <ChevronRight className={"ml-auto shrink-0 transition-transform " + (selectedRoutine === r.id ? "rotate-90" : "")} size={18}/>
           </button>
+          <button type="button" aria-label={"Renomear " + r.title} onClick={() => { setSelectedRoutine(r.id); setEditingRoutine(r.id); setRoutineForm({ title: r.title, description: r.description }); }} className="rounded-lg p-2 text-slate-600 hover:bg-slate-50"><Pencil size={19}/></button>
           <button type="button" aria-label={"Excluir " + r.title} onClick={() => deleteRoutine(r)} className="rounded-lg p-2 text-red-600 hover:bg-red-50"><Trash2 size={19}/></button>
         </div>
         {selectedRoutine === r.id && <div className="space-y-3 border-t border-slate-100 pt-3">
+          {editingRoutine === r.id && <div className="space-y-2 rounded-xl bg-amber-50 p-3">
+            <label className="block text-xs text-slate-600">Nome<input className={input + " mt-1"} value={routineForm.title} onChange={e => setRoutineForm(v => ({...v, title: e.target.value}))} maxLength={90}/></label>
+            <label className="block text-xs text-slate-600">Descrição<input className={input + " mt-1"} value={routineForm.description} onChange={e => setRoutineForm(v => ({...v, description: e.target.value}))}/></label>
+            <div className="flex gap-2"><button className={primary + " flex-1"} onClick={updateRoutine} disabled={busy || !routineForm.title.trim()}>Salvar nome</button><button className={secondary} onClick={() => setEditingRoutine(null)}>Cancelar</button></div>
+          </div>}
           {ownExercises(r.id).map((ex, i) => <div key={ex.id} className="flex items-center gap-2 rounded-xl bg-slate-50 p-3">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-xs font-bold text-slate-500">{i + 1}</span>
             <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-slate-800">{ex.name}</p><p className="text-xs text-slate-500">{ex.target_sets} séries · {ex.target_reps} · {ex.rest_seconds}s</p></div>

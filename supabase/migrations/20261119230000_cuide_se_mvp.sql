@@ -90,3 +90,15 @@ grant select, insert, update, delete on public.cuidese_routines,
 
 comment on table public.cuidese_sessions is
   'Registros pessoais do modulo Cuide-se, nunca utilizados em rankings ou metricas comerciais.';
+
+-- Consentimento voluntário separado de CRM comercial, com controle por usuário.
+create table if not exists public.cuidese_opt_ins (
+  owner_id uuid primary key default auth.uid() references auth.users(id) on delete cascade,
+  accepted_at timestamptz not null default now()
+);
+alter table public.cuidese_opt_ins enable row level security;
+create policy cuidese_opt_ins_self on public.cuidese_opt_ins
+  for all to authenticated using ((select auth.uid()) = owner_id)
+  with check ((select auth.uid()) = owner_id);
+revoke all on public.cuidese_opt_ins from anon;
+grant select, insert, update, delete on public.cuidese_opt_ins to authenticated;

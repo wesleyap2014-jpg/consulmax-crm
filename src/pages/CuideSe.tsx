@@ -65,6 +65,7 @@ function Trend({ values }: { values: number[] }) {
 
 export default function CuideSePage() {
   const [uid, setUid] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -118,7 +119,9 @@ export default function CuideSePage() {
         if (!data.user) throw new Error("Entre na sua conta do CRM para acessar o Cuide-se.");
         if (!live) return;
         setUid(data.user.id);
-        await load(data.user.id);
+        const optIn = await supabase.from("cuidese_opt_ins").select("owner_id").eq("owner_id", data.user.id).maybeSingle();
+        if (optIn.error) throw optIn.error;
+        if (optIn.data) { setAccepted(true); await load(data.user.id); }
       } catch (e) { if (live) showError(e); }
       finally { if (live) setLoading(false); }
     })();
@@ -185,6 +188,33 @@ export default function CuideSePage() {
   }, [historySets, sessions]);
 
   async function reload() { if (uid) await load(uid); }
+
+  async function acceptUse() {
+    if (!uid) return;
+    await run(async () => {
+      const { error: e } = await supabase.from("cuidese_opt_ins").insert({ owner_id: uid });
+      if (e && e.code !== "23505") throw e;
+      setAccepted(true);
+      await reload();
+    });
+  }
+
+  async function eraseAll() {
+    if (!uid || !window.confirm("Apagar todos os treinos e registros do Cuide-se? Esta ação não pode ser desfeita.")) return;
+    if (!window.confirm("Confirmar exclusão definitiva de todos os seus dados no Cuide-se?")) return;
+    await run(async () => {
+      const s = await supabase.from("cuidese_sessions").delete().eq("owner_id", uid);
+      if (s.error) throw s.error;
+      const r = await supabase.from("cuidese_routines").delete().eq("owner_id", uid);
+      if (r.error) throw r.error;
+      const o = await supabase.from("cuidese_opt_ins").delete().eq("owner_id", uid);
+      if (o.error) throw o.error;
+      setAccepted(false);
+      setSelectedRoutine(null);
+      setRestRemaining(0);
+      setRoutines([]); setExercises([]); setSessions([]); setHistorySets([]); setActive(null); setSessionSets([]);
+    });
+  }
 
   async function addRoutine() {
     if (!uid || !titleDraft.trim()) { setError("Informe um nome para o treino."); return; }
@@ -296,11 +326,10 @@ export default function CuideSePage() {
     setSessionSets(rows => rows.map(r => r.id === setId ? { ...r, [field]: value } : r));
   }
 
-  async function saveSet(row: WorkoutSet, restSeconds: number) {
+  async function saveSet(row: WorkoutSet, timed: boolean, restSeconds: number) {
     if (!uid) return;
-    const timeMode = isSeconds(row.exercise_name, "");
-    if (timeMode ? !row.seconds || row.seconds < 1 : !row.reps || row.reps < 1) {
-      setError(timeMode ? "Preencha os segundos antes de concluir." : "Preencha as repetições antes de concluir.");
+    if (timed ? !row.seconds || row.seconds < 1 : !row.reps || row.reps < 1) {
+      setError(timed ? "Preencha os segundos antes de concluir." : "Preencha as repetições antes de concluir.");
       return;
     }
     await run(async () => {
@@ -346,6 +375,16 @@ export default function CuideSePage() {
 
   if (loading) return <div className="flex min-h-[50vh] items-center justify-center gap-2 text-slate-500"><Loader2 className="animate-spin" /> Abrindo Cuide-se…</div>;
 
+  if (!uid) return <div role="alert" className="mx-auto max-w-lg rounded-2xl bg-red-50 p-5 text-red-800">{error || "É necessário entrar no CRM para acessar."}</div>;
+
+  if (!accepted) return <main className="mx-auto max-w-lg space-y-5 p-4 pt-8">
+    <div className="rounded-3xl bg-[#1E293F] p-6 text-white"><HeartPulse size={30} className="mb-3 text-[#E0CE8C]"/><h1 className="text-2xl font-bold">Cuide-se</h1><p className="mt-2 text-sm text-slate-200">Um espaço voluntário para organizar seus treinos e acompanhar sua evolução.</p></div>
+    <div className={panel + " space-y-3"}><h2 className={heading}>Antes de começar</h2><p className="text-sm text-slate-600">Os dados que você registrar serão vinculados à sua conta, protegidos por permissões individuais e não serão usados nas metas ou avaliações comerciais da equipe.</p><p className="text-sm text-slate-600">Você decide se deseja usar este recurso e poderá apagar seus registros quando quiser. Seu uso não é obrigatório.</p>
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    <button disabled={busy || Boolean(error)} className={primary + " w-full"} onClick={acceptUse}><CheckCircle2 size={18}/> Concordo e quero usar</button>
+    <a href="/inicio" className={secondary + " w-full"}>Agora não</a></div>
+  </main>;
+
   return <main className="mx-auto w-full max-w-5xl space-y-4 px-2 pb-28 pt-3 sm:px-4 sm:pt-5">
     <header className="flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-[#1E293F] p-5 text-white">
       <div>
@@ -389,10 +428,10 @@ export default function CuideSePage() {
         {sessionSections.map(section => <article key={section.id} className={panel + " space-y-3"}>
           <div>
             <h3 className="font-semibold text-[#1E293F]">{section.name}</h3>
-            <p className="mt-1 text-xs text-slate-500">Última carga: {lastWeight(section.id, section.name)} · Descanso {section.config?.rest_seconds || 60}s</p>
+            <p className="mt-1 text-xs text-slate-500">Última carga: {lastWeight(section.id, section.name)} · Descanso {section.config?.rest_seconds ?? 60}s</p>
           </div>
           {section.sets.map(row => {
-            const timed = isSeconds(row.exercise_name, "");
+            const timed = isSeconds(row.exercise_name, section.config?.target_reps || "");
             return <div key={row.id} className={"rounded-xl border p-3 " + (row.done ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-slate-50/60")}>
               <div className="mb-2 flex items-center justify-between"><span className="text-sm font-bold text-slate-700">Série {row.set_index}</span>{row.done && <span className="flex items-center gap-1 text-xs font-semibold text-emerald-700"><CheckCircle2 size={15}/> Feita</span>}</div>
               <div className="grid grid-cols-2 gap-2">
@@ -401,7 +440,7 @@ export default function CuideSePage() {
                   <input aria-label={(timed ? "Segundos" : "Repetições") + " da série " + row.set_index} className={input + " mt-1"} type="number" step="1" min="0" inputMode="numeric" value={(timed ? row.seconds : row.reps) ?? ""} onChange={e => patchSet(row.id, timed ? "seconds" : "reps", parseNumber(e.target.value))} disabled={row.done || busy} placeholder={timed ? "30" : "12"} />
                 </label>
               </div>
-              <button type="button" disabled={busy} onClick={() => row.done ? unlockSet(row) : saveSet(row, section.config?.rest_seconds || 60)} className={(row.done ? secondary : primary) + " mt-3 w-full"}>
+              <button type="button" disabled={busy} onClick={() => row.done ? unlockSet(row) : saveSet(row, timed, section.config?.rest_seconds ?? 60)} className={(row.done ? secondary : primary) + " mt-3 w-full"}>
                 {row.done ? <><Pencil size={17}/> Corrigir série</> : <><Check size={18}/> Concluir série</>}
               </button>
             </div>;
@@ -489,6 +528,7 @@ export default function CuideSePage() {
         </div>) : <p className="text-sm text-slate-500">Nenhum treino concluído por enquanto.</p>}
       </div>
       <p className="px-1 text-center text-xs text-slate-500">Bioimpedância e medidas corporais poderão ser incluídas numa próxima versão, com controles de privacidade específicos.</p>
+      <button type="button" disabled={busy} onClick={eraseAll} className={secondary + " w-full text-red-700"}><Trash2 size={16}/> Apagar todos os meus dados do Cuide-se</button>
     </section>}
 
     <nav aria-label="Navegação móvel do Cuide-se" className="fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-6px_25px_rgba(0,0,0,.06)] backdrop-blur sm:hidden">

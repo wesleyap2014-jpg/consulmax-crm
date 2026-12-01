@@ -11,6 +11,7 @@ import {
   BarChart3,
   Bot,
   Home,
+  HeartPulse,
   Briefcase,
   Calculator,
   Calendar,
@@ -444,6 +445,7 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
         || p === "/atendimento",
     },
     { to: "/agenda", label: "Agenda", icon: Calendar, showDot: navAlerts.agenda, end: true },
+    { to: "/cuide-se", label: "Cuide-se", icon: HeartPulse, end: true },
   ], [hasWhatsappUnread, whatsappUnreadCount, navAlerts.agenda]);
 
   const navGroups = useMemo<Record<GroupKey, NavGroup>>(

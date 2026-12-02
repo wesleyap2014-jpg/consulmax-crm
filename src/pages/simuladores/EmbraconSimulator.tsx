@@ -58,6 +58,7 @@ type SimTable = {
   contrata_reduzida_25: boolean;
   contrata_reduzida_50: boolean;
   indice_correcao: string[];
+  tabela_ativa?: boolean;
   faixas_credito?: number[] | null;
   reajusta_cada_meses?: number | null;
   permite_sorteio?: boolean | null;
@@ -788,7 +789,8 @@ export default function EmbraconPage() {
   const activeAdmin = useMemo(() => admins.find((a) => a.id === activeAdminId) || null, [admins, activeAdminId]);
   const adminRulesRaw = (activeAdmin?.rules || {}) as any;
   const adminRules = useMemo(() => normalizeRules(adminRulesRaw), [adminRulesRaw]);
-  const adminTables = useMemo(() => tables.filter((t) => t.admin_id === activeAdminId), [tables, activeAdminId]);
+  const allAdminTables = useMemo(() => tables.filter((t) => t.admin_id === activeAdminId), [tables, activeAdminId]);
+  const adminTables = useMemo(() => allAdminTables.filter((t) => t.tabela_ativa !== false), [allAdminTables]);
   const segmentosDisponiveis = useMemo(
     () => Array.from(new Set(adminTables.map((t) => t.segmento))).sort(sortSegmentsLikeCards),
     [adminTables]
@@ -801,7 +803,7 @@ export default function EmbraconPage() {
     () => adminTables.filter((t) => t.segmento === segmento && t.nome_tabela === nomeTabela).sort((a, b) => b.prazo_limite - a.prazo_limite),
     [adminTables, segmento, nomeTabela]
   );
-  const tabelaSelecionada = useMemo(() => tables.find((t) => t.id === tabelaId) || null, [tables, tabelaId]);
+  const tabelaSelecionada = useMemo(() => adminTables.find((t) => t.id === tabelaId) || null, [adminTables, tabelaId]);
   const prazoRangeIndex = useMemo(() => {
     const idx = variantesDaTabela.findIndex((t) => t.id === tabelaId);
     return idx >= 0 ? idx : 0;
@@ -810,7 +812,7 @@ export default function EmbraconPage() {
 
   useEffect(() => {
     if (!nomeTabela) return;
-    if (!variantesDaTabela.length) return;
+    if (!variantesDaTabela.length) { setNomeTabela(""); setTabelaId(""); return; }
     if (!tabelaId || !variantesDaTabela.some((t) => t.id === tabelaId)) {
       setTabelaId(variantesDaTabela[0].id);
     }
@@ -1844,7 +1846,7 @@ ${wa}`;
       {mgrOpen && activeAdmin && isAdmin && (
         <EmbraconTableManager
           admin={activeAdmin}
-          allTables={adminTables}
+          allTables={allAdminTables}
           onClose={() => setMgrOpen(false)}
           onChanged={refreshTableData}
         />

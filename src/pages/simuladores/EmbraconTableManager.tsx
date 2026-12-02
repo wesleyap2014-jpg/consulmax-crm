@@ -3,7 +3,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CalendarDays, Check, Layers, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, Layers, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
 
 export type EmbraconTableRow = {
   id: string;
@@ -27,6 +27,7 @@ export type EmbraconTableRow = {
   contrata_reduzida_25: boolean;
   contrata_reduzida_50: boolean;
   indice_correcao: string[];
+  tabela_ativa?: boolean;
   faixas_credito?: number[] | null;
   reajusta_cada_meses?: number | null;
   permite_sorteio?: boolean | null;
@@ -152,17 +153,17 @@ function PrazoOverlay({
           <Button type="button" variant="secondary" onClick={onClose}><X className="h-4 w-4" /></Button>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label>Prazo (meses)</Label>
-            <Input className="mt-1" type="number" min="1" max="600" value={draft.prazo_limite} onChange={(e) => set("prazo_limite", Number(e.target.value))} />
+          <div className="flex items-center gap-4 sm:col-span-2">
+            <Label htmlFor="embracon-prazo" className="shrink-0">Prazo (meses)</Label>
+            <Input id="embracon-prazo" className="max-w-[180px]" type="number" min="1" max="600" value={draft.prazo_limite} onChange={(e) => set("prazo_limite", Number(e.target.value))} />
           </div>
+          <PercentField label="Taxa de administração" value={draft.taxa_adm_pct} onChange={(v) => set("taxa_adm_pct", v)} />
+          <PercentField label="Fundo de reserva" value={draft.fundo_reserva_pct} onChange={(v) => set("fundo_reserva_pct", v)} />
+          <PercentField label="% de antecipação" value={draft.antecip_pct} onChange={(v) => set("antecip_pct", v)} />
           <div>
             <Label>Parcelas de antecipação</Label>
             <Input className="mt-1" type="number" min="0" max="60" value={draft.antecip_parcelas} onChange={(e) => set("antecip_parcelas", Number(e.target.value))} />
           </div>
-          <PercentField label="Taxa de administração" value={draft.taxa_adm_pct} onChange={(v) => set("taxa_adm_pct", v)} />
-          <PercentField label="Fundo de reserva" value={draft.fundo_reserva_pct} onChange={(v) => set("fundo_reserva_pct", v)} />
-          <PercentField label="% Antecipação" value={draft.antecip_pct} onChange={(v) => set("antecip_pct", v)} />
         </div>
         <div className="mt-5">
           <Label>Formas de contratação</Label>
@@ -199,6 +200,7 @@ function Editor({
   const initial = rows[0];
   const [segmento, setSegmento] = useState(initial?.segmento || segmentos[0] || "");
   const [nome, setNome] = useState(initial?.nome_tabela || "");
+  const [ativa, setAtiva] = useState(rows.every((r) => r.tabela_ativa !== false));
   const [sorteio, setSorteio] = useState(initial?.permite_sorteio !== false);
   const [livre, setLivre] = useState(initial?.permite_lance_livre ?? true);
   const [fixo50, setFixo50] = useState(initial?.permite_lance_fixo_50 ?? true);
@@ -288,6 +290,7 @@ function Editor({
       p_segmento_anterior: initial?.segmento || null,
       p_nome_anterior: initial?.nome_tabela || null,
       p_config: {
+        tabela_ativa: ativa,
         permite_sorteio: sorteio,
         permite_lance_livre: livre,
         permite_lance_fixo_50: fixo50,
@@ -352,6 +355,11 @@ function Editor({
               <Label>Nome da tabela</Label>
               <Input className="mt-1" value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Automóvel Select Mais" />
             </div>
+          </div>
+
+          <div>
+            <Option label="Tabela Ativa" checked={ativa} onChange={setAtiva} />
+            <p className="mt-1 text-xs text-slate-500">Desmarque para ocultar esta tabela de todos os usuários do simulador, sem excluir seus registros.</p>
           </div>
 
           <div>
@@ -506,13 +514,15 @@ export default function EmbraconTableManager({
   onClose: () => void;
   onChanged: () => Promise<void>;
 }) {
-  const [query, setQuery] = useState("");
+  const [segmentFilter, setSegmentFilter] = useState("");
+  const [tableFilter, setTableFilter] = useState("");
   const [editing, setEditing] = useState<EmbraconTableRow[] | null>(null);
   const [page, setPage] = useState(1);
   const segments = useMemo(
     () => Array.from(new Set(allTables.map((r) => r.segmento))).sort((a, b) => norm(a).localeCompare(norm(b), "pt-BR")),
     [allTables]
   );
+  const tableOptions = useMemo(() => Array.from(new Set(allTables.filter((r) => !segmentFilter || r.segmento === segmentFilter).map((r) => r.nome_tabela))).sort((a, b) => norm(a).localeCompare(norm(b), "pt-BR")), [allTables, segmentFilter]);
   const groups = useMemo<Group[]>(() => {
     const map = new Map<string, Group>();
     allTables.forEach((row) => {
@@ -522,9 +532,9 @@ export default function EmbraconTableManager({
       else map.set(key, { segmento: row.segmento, nome: row.nome_tabela, rows: [row] });
     });
     return [...map.values()]
-      .filter((group) => norm(group.segmento + " " + group.nome).includes(norm(query)))
+      .filter((group) => (!segmentFilter || group.segmento === segmentFilter) && (!tableFilter || group.nome === tableFilter))
       .sort((a, b) => norm(a.segmento + a.nome).localeCompare(norm(b.segmento + b.nome), "pt-BR"));
-  }, [allTables, query]);
+  }, [allTables, segmentFilter, tableFilter]);
 
   const pageSize = 10;
   const totalPages = Math.max(1, Math.ceil(groups.length / pageSize));
@@ -542,9 +552,19 @@ export default function EmbraconTableManager({
         </div>
         <div className="overflow-y-auto p-5">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex w-full max-w-sm items-center gap-2 rounded-lg border px-3">
-              <Search className="h-4 w-4 text-slate-400" />
-              <input className="h-10 w-full bg-transparent text-sm outline-none" placeholder="Buscar tabela ou segmento..." value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} />
+            <div className="grid w-full gap-3 sm:grid-cols-2">
+              <div><Label htmlFor="embracon-segment-filter">Segmento</Label>
+                <select id="embracon-segment-filter" className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm" value={segmentFilter} onChange={(e) => { setSegmentFilter(e.target.value); setTableFilter(""); setPage(1); }}>
+                  <option value="">Todos os segmentos</option>
+                  {segments.map((seg) => <option key={seg} value={seg}>{seg}</option>)}
+                </select>
+              </div>
+              <div><Label htmlFor="embracon-table-filter">Tabela</Label>
+                <select id="embracon-table-filter" className="mt-1 h-10 w-full rounded-lg border bg-white px-3 text-sm" value={tableFilter} onChange={(e) => { setTableFilter(e.target.value); setPage(1); }}>
+                  <option value="">Todas as tabelas</option>
+                  {tableOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </div>
             </div>
             <Button className="bg-[#A11C27] text-white hover:bg-[#8E1722]" onClick={() => setEditing([])} disabled={!segments.length}>
               <Plus className="mr-1 h-4 w-4" /> Nova Tabela
@@ -561,7 +581,7 @@ export default function EmbraconTableManager({
                   return (
                     <tr className="border-t" key={JSON.stringify([group.segmento, group.nome])}>
                       <td className="p-3 font-medium text-slate-600">{group.segmento}</td>
-                      <td className="p-3 font-bold text-[#1E293F]">{group.nome}</td>
+                      <td className="p-3 font-bold text-[#1E293F]">{group.nome}<div className="mt-1 text-xs font-medium text-slate-500">{group.rows.every((r) => r.tabela_ativa !== false) ? "Ativa" : "Inativa"}</div></td>
                       <td className="p-3">
                         <div className="flex flex-wrap gap-1.5">{[...group.rows].sort((a, b) => a.prazo_limite - b.prazo_limite).map((t) =>
                           <span className="rounded-full bg-[#A11C27]/10 px-2.5 py-1 text-xs font-semibold text-[#A11C27]" key={t.id}>{t.prazo_limite}m</span>

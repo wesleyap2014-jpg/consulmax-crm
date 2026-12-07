@@ -428,6 +428,7 @@ function PerfilPreposto({ profileId }: { profileId: string }) {
     const monthStart = startOfMonth(now);
     const nextMonth = addMonths(monthStart, 1);
     const monthStartYMD = ymd(monthStart);
+    const nextMonthYMD = ymd(nextMonth);
     const salesMonthKey = monthStartYMD.slice(0, 7);
     const salesMonth = data.sales.filter((s) => portfolioDay(s.encarteirada_em)?.startsWith(salesMonthKey));
     const salesMonthTotal = portfolioMonthlySeries(data.sales, [salesMonthKey])[0]?.liquido || 0;

@@ -1199,6 +1199,12 @@ export default function ComissoesPage() {
   const [allVendasComissao, setAllVendasComissao] = useState<Venda[]>([]);
   const [vendasSemCom, setVendasSemCom] = useState<Venda[]>([]);
   const [genBusy, setGenBusy] = useState<string | null>(null);
+  const [generationPreview, setGenerationPreview] = useState<{
+    venda: Venda; total: number; rate: number; legacy: boolean;
+    parts: { label: string; share: number | null; gross: number; amounts: number[] }[];
+    signature: string;
+  } | null>(null);
+  const generationLock = useRef(false);
   const [returnBusy, setReturnBusy] = useState<string | null>(null);
 
   const [openRules, setOpenRules] = useState(false);
@@ -3073,7 +3079,7 @@ export default function ComissoesPage() {
     alert("Partilha da unidade salva com sucesso.");
   }
 
-  async function gerarComissaoParticionadaDeVenda(venda: Venda) {
+  function getPartitionGenerationPlan(venda: Venda) {
     const vendedor = canonUserId(venda.vendedor_id);
     const userVendedor = vendedor ? usersById[vendedor] : null;
     if (!userVendedor?.unit_id) throw new Error("Vendedor sem unidade vinculada.");
@@ -3081,7 +3087,7 @@ export default function ComissoesPage() {
     if (partitionBatchByVendaId[venda.id]) throw new Error("Esta venda já possui comissão particionada.");
 
     const rule = findPartitionRuleForVenda(venda);
-    if (!rule) return false;
+    if (!rule) return null;
     const totalRate = Number(rule.percent_total);
     const configuredFlow = rule.fluxo_percentuais;
     if (!Number.isFinite(totalRate) || totalRate <= 0 || !Array.isArray(configuredFlow) ||
@@ -3105,6 +3111,31 @@ export default function ComissoesPage() {
     const valorVenda = Number(venda.valor_venda) || 0;
     const commissionTotal = Math.round(valorVenda * (Number(rule.percent_total) || 0) * 100) / 100;
 
+    const fluxo = configuredFlow.map(Number);
+    return { userVendedor, rule, splitsDaUnidade, valorVenda, commissionTotal, fluxo };
+  }
+
+  function partitionPreview(venda: Venda, plan: NonNullable<ReturnType<typeof getPartitionGenerationPlan>>) {
+    const { rule, splitsDaUnidade, commissionTotal, fluxo, userVendedor } = plan;
+    const parts = (["empresa", "unidade", "vendedor"] as const).map((type, index) => {
+      const splits = splitsDaUnidade.filter((split) => split.recipient_type === type);
+      const grossAmounts = splits.map((split) => Math.round(commissionTotal * Number(split.split_percent) * 100) / 100);
+      return {
+        label: ["Matriz", "Filial", "Vendedor"][index],
+        share: splits.reduce((sum, split) => sum + Number(split.split_percent), 0),
+        gross: grossAmounts.reduce((sum, amount) => sum + amount, 0),
+        amounts: fluxo.map((p) => grossAmounts.reduce((sum, amount) => sum + Math.round(amount * p * 100) / 100, 0)),
+      };
+    });
+    return { venda, total: commissionTotal, rate: Number(rule.percent_total), legacy: false, parts,
+      signature: JSON.stringify([rule.id, userVendedor.id, userVendedor.unit_id, commissionTotal, rule.percent_total, fluxo, splitsDaUnidade, impostoFrac]) };
+  }
+
+  async function gerarComissaoParticionadaDeVenda(venda: Venda, expectedSignature: string) {
+    const plan = getPartitionGenerationPlan(venda);
+    if (!plan) return false;
+    if (partitionPreview(venda, plan).signature !== expectedSignature) throw new Error("A configuração mudou. Abra a conferência novamente.");
+    const { userVendedor, rule, splitsDaUnidade, valorVenda, commissionTotal, fluxo } = plan;
     const { data: batch, error: batchErr } = await supabase
       .from("commission_batches")
       .insert({
@@ -3127,8 +3158,6 @@ export default function ComissoesPage() {
     if (batchErr) throw batchErr;
 
     const saleUnit = unitById[userVendedor.unit_id];
-    const fluxo = Array.isArray(rule.fluxo_percentuais) && rule.fluxo_percentuais.length ? rule.fluxo_percentuais : [1];
-
     for (const split of splitsDaUnidade) {
       const isEmpresa = split.recipient_type === "empresa";
       const isUnidade = split.recipient_type === "unidade";
@@ -4043,35 +4072,10 @@ export default function ComissoesPage() {
     doc.save(`demonstrativo_comissao_${reportLevel}_${periodoIni}_${periodoFim}.pdf`);
   }
 
-  async function gerarComissaoDeVenda(venda: Venda) {
-    if (!canEdit) return alert("Vendedor não pode gerar comissão.");
-
-    try {
-      setGenBusy(venda.id);
-
-      try {
-        const gerouParticionado = await gerarComissaoParticionadaDeVenda(venda);
-        if (gerouParticionado) {
-          await fetchData();
-          alert("Comissão particionada gerada com sucesso.");
-          return;
-        }
-
-        if (isBBCommissionAdmin(venda.administradora)) {
-          alert(
-            `Não foi possível gerar a comissão. A tabela ${venda.tabela || "informada"} — BB Consórcios ainda não possui regra de comissão configurada.`
-          );
-          return;
-        }
-      } catch (partErr: any) {
-        alert("Não foi possível gerar comissão particionada: " + (partErr?.message || partErr));
-        return;
-      }
-
+  async function getLegacyGenerationPlan(venda: Venda) {
       const vendedorIdCanon = canonUserId(venda.vendedor_id);
       if (!vendedorIdCanon) {
-        alert("Vínculo do vendedor não encontrado em 'users'.");
-        return;
+        throw new Error("Vínculo do vendedor não encontrado em 'users'.");
       }
 
       let simTableId: string | null = null;
@@ -4093,28 +4097,89 @@ export default function ComissoesPage() {
       }
 
       let percent_aplicado: number | null = null;
+      let fluxo = [1];
       if (simTableId) {
         const { data: rule } = await supabase
           .from("commission_rules")
-          .select("percent_padrao")
+          .select("percent_padrao, fluxo_meses, fluxo_percentuais")
           .eq("vendedor_id", vendedorIdCanon)
           .eq("sim_table_id", simTableId)
           .limit(1);
 
         percent_aplicado = rule?.[0]?.percent_padrao ?? null;
+        const configured = rule?.[0]?.fluxo_percentuais;
+        if (rule?.[0]?.fluxo_meses > 0 && Array.isArray(configured) && Math.abs(configured.reduce((sum: number, p: number) => sum + (p || 0), 0) - 1) < 1e-6) fluxo = configured;
       }
 
       const base = venda.valor_venda ?? null;
       if (!simTableId || percent_aplicado == null || !Number.isFinite(Number(percent_aplicado)) ||
           Number(percent_aplicado) <= 0 || !Number.isFinite(Number(base)) || Number(base) <= 0) {
-        alert("Não foi possível gerar a comissão: a tabela não possui regra válida para esta venda. Configure a regra e o particionamento. A venda permanece em Vendas sem comissão.");
-        return;
+        throw new Error("Não foi possível gerar a comissão: a tabela não possui regra válida para esta venda. Configure a regra e o particionamento. A venda permanece em Vendas sem comissão.");
       }
       const valor_total = Math.round(Number(base) * Number(percent_aplicado) * 100) / 100;
       if (valor_total <= 0) {
-        alert("Não foi possível gerar comissão com valor zerado. Confira a regra.");
+        throw new Error("Não foi possível gerar comissão com valor zerado. Confira a regra.");
+      }
+
+
+    return { vendedorIdCanon, simTableId, base, percent_aplicado, valor_total, fluxo };
+  }
+
+  function legacyPreview(venda: Venda, plan: Awaited<ReturnType<typeof getLegacyGenerationPlan>>) {
+    const { valor_total, percent_aplicado, fluxo } = plan;
+    return { venda, total: valor_total, rate: Number(percent_aplicado), legacy: true,
+      parts: [{ label: "Vendedor — regra antiga", share: null, gross: valor_total, amounts: fluxo.map(p => Math.round(valor_total * p * 100) / 100) }],
+      signature: JSON.stringify(plan) };
+  }
+
+  async function abrirConferenciaComissao(venda: Venda) {
+    if (!canEdit || generationLock.current) return;
+    generationLock.current = true;
+    setGenBusy(venda.id);
+    try {
+      const plan = getPartitionGenerationPlan(venda);
+      if (plan) setGenerationPreview(partitionPreview(venda, plan));
+      else {
+        if (isBBCommissionAdmin(venda.administradora)) throw new Error("Configure a regra de comissão desta tabela antes de gerar.");
+        setGenerationPreview(legacyPreview(venda, await getLegacyGenerationPlan(venda)));
+      }
+    } catch (err: any) {
+      alert("Não foi possível preparar a comissão: " + (err?.message || err));
+    } finally {
+      generationLock.current = false;
+      setGenBusy(null);
+    }
+  }
+
+  async function gerarComissaoDeVenda(venda: Venda, expectedSignature: string) {
+    if (!canEdit || generationLock.current) return;
+    generationLock.current = true;
+    try {
+      setGenBusy(venda.id);
+
+      try {
+        const gerouParticionado = await gerarComissaoParticionadaDeVenda(venda, expectedSignature);
+        if (gerouParticionado) {
+          await fetchData();
+          setGenerationPreview(null);
+          alert("Comissão particionada gerada com sucesso.");
+          return;
+        }
+
+        if (isBBCommissionAdmin(venda.administradora)) {
+          alert(
+            `Não foi possível gerar a comissão. A tabela ${venda.tabela || "informada"} — BB Consórcios ainda não possui regra de comissão configurada.`
+          );
+          return;
+        }
+      } catch (partErr: any) {
+        alert("Não foi possível gerar comissão particionada: " + (partErr?.message || partErr));
         return;
       }
+
+      const legacyPlan = await getLegacyGenerationPlan(venda);
+      if (legacyPreview(venda, legacyPlan).signature !== expectedSignature) throw new Error("A configuração mudou. Abra a conferência novamente.");
+      const { vendedorIdCanon, simTableId, base, percent_aplicado, valor_total } = legacyPlan;
 
       const insert = {
         venda_id: venda.id,
@@ -4148,7 +4213,11 @@ export default function ComissoesPage() {
       if (createdComm) await ensureFlowForCommission(createdComm);
 
       await fetchData();
+      setGenerationPreview(null);
+    } catch (err: any) {
+      alert("Não foi possível gerar a comissão: " + (err?.message || err));
     } finally {
+      generationLock.current = false;
       setGenBusy(null);
     }
   }
@@ -4764,8 +4833,8 @@ export default function ComissoesPage() {
                         <td className="p-2">
                           <Button
                             size="sm"
-                            onClick={() => gerarComissaoDeVenda(v)}
-                            disabled={!canEdit || genBusy === v.id}
+                            onClick={() => abrirConferenciaComissao(v)}
+                            disabled={!canEdit || !!genBusy || !!generationPreview}
                             title={!canEdit ? "Vendedor não pode gerar comissão" : ""}
                           >
                             {genBusy === v.id ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <PlusCircle className="w-4 h-4 mr-1" />}
@@ -5182,6 +5251,51 @@ export default function ComissoesPage() {
         </Card>
 
 
+
+        <Dialog open={!!generationPreview} onOpenChange={(open) => { if (!open && !generationLock.current) setGenerationPreview(null); }}>
+          <DialogContent className="w-[95vw] max-w-3xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>Conferir comissão antes de gerar</DialogTitle>
+            </DialogHeader>
+            {generationPreview && (
+              <div className="space-y-4">
+                <div className="rounded-xl border bg-slate-50 p-4 space-y-1">
+                  <div className="text-sm text-slate-600">Proposta {generationPreview.venda.numero_proposta || "—"} · {userLabel(generationPreview.venda.vendedor_id)}</div>
+                  <div className="text-sm">{generationPreview.venda.administradora} · {generationPreview.venda.segmento}</div>
+                  <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
+                    <div><div className="text-xs text-slate-500">Crédito</div><div className="font-semibold">{BRL(generationPreview.venda.valor_venda)}</div></div>
+                    <div><div className="text-xs text-slate-500">Comissão bruta ({(generationPreview.rate * 100).toLocaleString("pt-BR", { maximumFractionDigits: 6 })}%)</div><div className="text-xl font-bold">{BRL(generationPreview.total)}</div></div>
+                  </div>
+                </div>
+                {generationPreview.legacy && <p className="text-sm text-slate-600">Regra antiga individual, sem partilha cadastrada entre matriz e filial.</p>}
+                <h3 className="font-semibold">Comissão destinada</h3>
+                {generationPreview.parts.map((part) => (
+                  <div key={part.label} className="rounded-xl border p-4 space-y-3">
+                    <div className="flex flex-wrap justify-between items-center gap-2">
+                      <div className="font-semibold">{part.label}{part.share !== null && <span className="ml-2 text-sm font-normal text-slate-600">{(part.share * 100).toLocaleString("pt-BR", { maximumFractionDigits: 6 })}% da comissão</span>}</div>
+                      <div className="font-semibold tabular-nums">Total: {BRL(part.gross)}</div>
+                    </div>
+                    <div className="text-xs font-medium text-slate-500">Fluxo bruto previsto</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {part.amounts.map((amount, idx) => (
+                        <div key={idx} className="rounded-md bg-slate-50 border px-2 py-1.5 text-sm flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-xs text-slate-500">M{idx + 1}</span><span className="font-medium tabular-nums">{BRL(amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <p className="text-xs text-slate-500">Valores brutos, antes de impostos. A comissão só será registrada após a confirmação.</p>
+              </div>
+            )}
+            <DialogFooter className="gap-2">
+              <Button variant="outline" disabled={!!genBusy} onClick={() => setGenerationPreview(null)}>Cancelar</Button>
+              <Button disabled={!generationPreview || !!genBusy} onClick={() => generationPreview && gerarComissaoDeVenda(generationPreview.venda, generationPreview.signature)}>
+                {genBusy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Confirmar
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <Dialog open={!!sellerDetailsBatchId} onOpenChange={(open) => { if (!open) setSellerDetailsBatchId(null); }}>
           <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">

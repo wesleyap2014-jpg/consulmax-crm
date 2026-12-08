@@ -1083,6 +1083,7 @@ export default function ComissoesPage() {
 
   const [openPartitionRules, setOpenPartitionRules] = useState(false);
   const [partRuleTableId, setPartRuleTableId] = useState<string>("");
+  const [partRuleTableSearch, setPartRuleTableSearch] = useState<string>("");
   const [partRuleUnitId, setPartRuleUnitId] = useState<string>("");
   const [partVendorId, setPartVendorId] = useState<string>("");
   const [partAdminFilter, setPartAdminFilter] = useState<string>("all");
@@ -1093,6 +1094,7 @@ export default function ComissoesPage() {
   const [tableRuleAdminFilter, setTableRuleAdminFilter] = useState<string>("all");
   const [tableRuleSegmentFilter, setTableRuleSegmentFilter] = useState<string>("all");
   const [tableRuleTableId, setTableRuleTableId] = useState<string>("");
+  const [tableRuleTableSearch, setTableRuleTableSearch] = useState<string>("");
   const [tableRuleTotalPct, setTableRuleTotalPct] = useState<string>("5,00");
   const [tableRuleFluxoMeses, setTableRuleFluxoMeses] = useState<number>(4);
   const [tableRuleFluxoPctList, setTableRuleFluxoPctList] = useState<string[]>(["2,00", "1,00", "1,00", "1,00"]);
@@ -1355,6 +1357,17 @@ export default function ComissoesPage() {
     [simAdmins]
   );
 
+  // Os prazos do simulador são registros diferentes da mesma tabela comercial.
+  const canonicalSimTables = useMemo(() => {
+    const unique = new Map<string, SimTable>();
+    for (const item of simTables) {
+      const key = [item.admin_id || "", normalize(item.segmento), normalize(item.nome_tabela)].join("|");
+      const current = unique.get(key);
+      if (!current || item.id.localeCompare(current.id) < 0) unique.set(key, item);
+    }
+    return Array.from(unique.values());
+  }, [simTables]);
+
   const mainAdminOptions = useMemo(() => {
     return Array.from(
       new Set(
@@ -1407,7 +1420,7 @@ export default function ComissoesPage() {
   }, [simTables, tableRuleAdminFilter, bbAdminId]);
 
   const tableRuleTableOptions = useMemo(() => {
-    const options: SimTable[] = simTables
+    const options: SimTable[] = canonicalSimTables
       .filter((t) => tableRuleAdminFilter === "all" || t.admin_id === tableRuleAdminFilter)
       .filter((t) => tableRuleSegmentFilter === "all" || t.segmento === tableRuleSegmentFilter);
 
@@ -1426,7 +1439,16 @@ export default function ComissoesPage() {
       const bn = adminById[b.admin_id || ""] || "";
       return an.localeCompare(bn) || (a.segmento || "").localeCompare(b.segmento || "") || a.nome_tabela.localeCompare(b.nome_tabela);
     });
-  }, [simTables, tableRuleAdminFilter, tableRuleSegmentFilter, adminById, bbAdminId]);
+  }, [canonicalSimTables, tableRuleAdminFilter, tableRuleSegmentFilter, adminById, bbAdminId]);
+
+  const filteredTableRuleTableOptions = useMemo(() => {
+    const search = normalize(tableRuleTableSearch);
+    return search
+      ? tableRuleTableOptions.filter((t) =>
+          normalize([adminById[t.admin_id || ""], t.segmento, t.nome_tabela].filter(Boolean).join(" ")).includes(search)
+        )
+      : tableRuleTableOptions;
+  }, [tableRuleTableOptions, tableRuleTableSearch, adminById]);
 
   const paginatedTableRules = useMemo(() => {
     const totalPages = Math.max(1, Math.ceil(tableRules.length / 10));
@@ -1453,7 +1475,7 @@ export default function ComissoesPage() {
   }, [simTables, partAdminFilter, bbAdminId]);
 
   const partTableOptions = useMemo(() => {
-    const options: SimTable[] = simTables
+    const options: SimTable[] = canonicalSimTables
       .filter((t) => partAdminFilter === "all" || t.admin_id === partAdminFilter)
       .filter((t) => partSegmentFilter === "all" || t.segmento === partSegmentFilter);
 
@@ -1482,7 +1504,16 @@ export default function ComissoesPage() {
         const bn = adminById[b.admin_id || ""] || "";
         return an.localeCompare(bn) || (a.segmento || "").localeCompare(b.segmento || "") || a.nome_tabela.localeCompare(b.nome_tabela);
       });
-  }, [simTables, partAdminFilter, partSegmentFilter, adminById, tableRules, bbAdminId]);
+  }, [canonicalSimTables, partAdminFilter, partSegmentFilter, adminById, tableRules, bbAdminId]);
+
+  const filteredPartTableOptions = useMemo(() => {
+    const search = normalize(partRuleTableSearch);
+    return search
+      ? partTableOptions.filter((t) =>
+          normalize([adminById[t.admin_id || ""], t.segmento, t.nome_tabela].filter(Boolean).join(" ")).includes(search)
+        )
+      : partTableOptions;
+  }, [partTableOptions, partRuleTableSearch, adminById]);
 
   const selectedPartTable = useMemo(() => partTableOptions.find((t) => t.id === partRuleTableId) || null, [partTableOptions, partRuleTableId]);
   const selectedPartTableRule = useMemo(() => {
@@ -1622,7 +1653,14 @@ export default function ComissoesPage() {
   }, [tableRuleTableId, tableRuleTableOptions, tableRules, adminById]);
 
   useEffect(() => {
-    if (!selectedTableRuleForForm) return;
+    // Nunca reaproveitar, sem aviso, percentuais de outra tabela.
+    if (!tableRuleTableId) return;
+    if (!selectedTableRuleForForm) {
+      setTableRuleTotalPct("");
+      setTableRuleFluxoMeses(1);
+      setTableRuleFluxoPctList(["0,00"]);
+      return;
+    }
     const totalPctHuman = (Number(selectedTableRuleForForm.percent_total) || 0) * 100;
     const fluxoSobreVenda = (selectedTableRuleForForm.fluxo_percentuais || []).map((p) => {
       const valor = (Number(p) || 0) * (Number(selectedTableRuleForForm.percent_total) || 0) * 100;
@@ -1632,7 +1670,7 @@ export default function ComissoesPage() {
     setTableRuleTotalPct(totalPctHuman.toFixed(2).replace(".", ","));
     setTableRuleFluxoMeses(Math.max(1, fluxoSobreVenda.length || 1));
     setTableRuleFluxoPctList(fluxoSobreVenda.length ? fluxoSobreVenda : [totalPctHuman.toFixed(2).replace(".", ",")]);
-  }, [selectedTableRuleForForm?.id]);
+  }, [tableRuleTableId, selectedTableRuleForForm?.id]);
 
   function alterarQtdParcelasFluxoTabela(qtd: number) {
     const n = Math.max(1, Math.min(60, Number(qtd) || 1));
@@ -5180,14 +5218,21 @@ export default function ComissoesPage() {
 
                 <div className="flex flex-col gap-2 lg:col-span-3">
                   <Label>Tabela</Label>
-                  <Select value={tableRuleTableId} onValueChange={setTableRuleTableId}>
+                  <Input
+                    aria-label="Buscar tabela nas regras de comissão"
+                    placeholder="Buscar por nome da tabela..."
+                    value={tableRuleTableSearch}
+                    onChange={(event) => setTableRuleTableSearch(event.target.value)}
+                  />
+                  <Select value={tableRuleTableId} onValueChange={(value) => { setTableRuleTableId(value); setTableRuleTableSearch(""); }}>
                     <SelectTrigger><SelectValue placeholder="Selecione a tabela" /></SelectTrigger>
-                    <SelectContent>
-                      {tableRuleTableOptions.map((t) => (
+                    <SelectContent className="max-h-[min(65vh,20rem)]" viewportClassName="max-h-[min(65vh,20rem)] overflow-y-scroll">
+                      {filteredTableRuleTableOptions.map((t) => (
                         <SelectItem key={t.id} value={t.id}>
                           {(t.admin_id && adminById[t.admin_id] ? `${adminById[t.admin_id]} • ` : "") + t.segmento + " • " + t.nome_tabela}
                         </SelectItem>
                       ))}
+                      {!filteredTableRuleTableOptions.length && <div className="px-3 py-2 text-sm text-slate-500">Nenhuma tabela encontrada.</div>}
                     </SelectContent>
                   </Select>
                 </div>
@@ -5314,15 +5359,22 @@ export default function ComissoesPage() {
 
               <div className="flex flex-col gap-2 lg:col-span-2">
                 <Label>Tabela</Label>
-                <Select value={partRuleTableId} onValueChange={setPartRuleTableId}>
+                <Input
+                  aria-label="Buscar tabela no particionamento de comissão"
+                  placeholder="Buscar por nome da tabela..."
+                  value={partRuleTableSearch}
+                  onChange={(event) => setPartRuleTableSearch(event.target.value)}
+                />
+                <Select value={partRuleTableId} onValueChange={(value) => { setPartRuleTableId(value); setPartRuleTableSearch(""); }}>
                   <SelectTrigger><SelectValue placeholder="Selecione a tabela" /></SelectTrigger>
-                  <SelectContent>
+                  <SelectContent className="max-h-[min(65vh,20rem)]" viewportClassName="max-h-[min(65vh,20rem)] overflow-y-scroll">
                     <SelectItem value="all">Todas</SelectItem>
-                    {partTableOptions.map((t) => (
+                    {filteredPartTableOptions.map((t) => (
                       <SelectItem key={t.id} value={t.id}>
                         {(t.admin_id && adminById[t.admin_id] ? `${adminById[t.admin_id]} • ` : "") + t.segmento + " • " + t.nome_tabela}
                       </SelectItem>
                     ))}
+                    {!filteredPartTableOptions.length && <div className="px-3 py-2 text-sm text-slate-500">Nenhuma tabela encontrada.</div>}
                   </SelectContent>
                 </Select>
               </div>

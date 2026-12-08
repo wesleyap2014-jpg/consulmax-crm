@@ -23,10 +23,14 @@ export const SelectTrigger = React.forwardRef<
 ))
 SelectTrigger.displayName = "SelectTrigger"
 
+type SelectContentProps = React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content> & {
+  viewportClassName?: string
+}
+
 export const SelectContent = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Content>
->(({ className = "", children, position = "popper", ...props }, ref) => (
+  SelectContentProps
+>(({ className = "", viewportClassName = "", children, position = "popper", ...props }, ref) => (
   <SelectPrimitive.Portal>
     <SelectPrimitive.Content
       ref={ref}
@@ -34,7 +38,7 @@ export const SelectContent = React.forwardRef<
       className={`z-50 min-w-[10rem] overflow-hidden rounded-md border border-gray-200 bg-white shadow-lg ${className}`}
       {...props}
     >
-      <SelectPrimitive.Viewport className="p-1">
+      <SelectPrimitive.Viewport className={`p-1 ${viewportClassName}`}>
         {children}
       </SelectPrimitive.Viewport>
     </SelectPrimitive.Content>

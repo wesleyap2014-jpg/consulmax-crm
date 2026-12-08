@@ -2910,19 +2910,24 @@ export default function ComissoesPage() {
   }, [partitionEntriesVisible, partitionFlows, partitionVendaById, partitionBatches, impostoFrac]);
 
   function findPartitionRuleForVenda(venda: Venda) {
-    const vendaTabela = normalize(venda.tabela);
     const vendaAdmin = normalize(venda.administradora);
-
-    return (
-      tableRules.find(
-        (r) =>
-          r.is_active !== false &&
-          normalize(r.nome_tabela) === vendaTabela &&
-          (!r.administradora || normalize(r.administradora) === vendaAdmin)
-      ) ||
-      tableRules.find((r) => r.is_active !== false && normalize(r.nome_tabela) === vendaTabela) ||
-      null
+    const vendaSegmento = normalize(venda.segmento);
+    const commercialName = (name?: string | null) => {
+      const key = normalize(name);
+      return vendaAdmin === "embracon" && vendaSegmento === "imovel" &&
+        (key === "imovel black 2026" || key === "tabela promocional imovel")
+        ? "tabela promocional imovel" : key;
+    };
+    const vendaTabela = commercialName(venda.tabela);
+    if (!vendaTabela) return null;
+    const candidates = tableRules.filter((r) =>
+      r.is_active !== false &&
+      commercialName(r.nome_tabela) === vendaTabela &&
+      (!r.administradora || normalize(r.administradora) === vendaAdmin) &&
+      (!r.segmento || !vendaSegmento || normalize(r.segmento) === vendaSegmento)
     );
+    return candidates.find((r) => normalize(r.nome_tabela) === normalize(venda.tabela)) ||
+      candidates[0] || null;
   }
 
   async function salvarRegraTabelaParticionada() {
@@ -3077,6 +3082,16 @@ export default function ComissoesPage() {
 
     const rule = findPartitionRuleForVenda(venda);
     if (!rule) return false;
+    const totalRate = Number(rule.percent_total);
+    const configuredFlow = rule.fluxo_percentuais;
+    if (!Number.isFinite(totalRate) || totalRate <= 0 || !Array.isArray(configuredFlow) ||
+        !configuredFlow.length || configuredFlow.some((p) => !Number.isFinite(Number(p)) || Number(p) < 0) ||
+        Math.abs(configuredFlow.reduce((sum, p) => sum + Number(p), 0) - 1) > 0.001) {
+      throw new Error("A regra da tabela possui percentual ou fluxo inválido. Corrija antes de gerar a comissão.");
+    }
+    if (!Number.isFinite(Number(venda.valor_venda)) || Number(venda.valor_venda) <= 0) {
+      throw new Error("A venda não possui valor válido.");
+    }
 
     const splitsDaUnidade = splitRules.filter(
       (s) => s.table_rule_id === rule.id && s.business_unit_id === userVendedor.unit_id && s.is_active !== false
@@ -4090,7 +4105,16 @@ export default function ComissoesPage() {
       }
 
       const base = venda.valor_venda ?? null;
-      const valor_total = percent_aplicado && base ? Math.round(base * percent_aplicado * 100) / 100 : null;
+      if (!simTableId || percent_aplicado == null || !Number.isFinite(Number(percent_aplicado)) ||
+          Number(percent_aplicado) <= 0 || !Number.isFinite(Number(base)) || Number(base) <= 0) {
+        alert("Não foi possível gerar a comissão: a tabela não possui regra válida para esta venda. Configure a regra e o particionamento. A venda permanece em Vendas sem comissão.");
+        return;
+      }
+      const valor_total = Math.round(Number(base) * Number(percent_aplicado) * 100) / 100;
+      if (valor_total <= 0) {
+        alert("Não foi possível gerar comissão com valor zerado. Confira a regra.");
+        return;
+      }
 
       const insert = {
         venda_id: venda.id,

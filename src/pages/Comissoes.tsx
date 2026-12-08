@@ -4759,7 +4759,7 @@ export default function ComissoesPage() {
                         <td className="p-2 hidden md:table-cell">{v.numero_proposta || "—"}</td>
                         <td className="p-2 hidden md:table-cell">{v.administradora || "—"}</td>
                         <td className="p-2">{v.segmento || "—"}</td>
-                        <td className="p-2">{v.tabela || "—"}</td>
+                        <td className="p-2">{normalize(v.administradora) === "embracon" && normalize(v.segmento) === "imovel" && normalize(v.tabela) === "imovel black 2026" ? "TABELA PROMOCIONAL IMÓVEL" : v.tabela || "—"}</td>
                         <td className="p-2 text-right">{BRL(v.valor_venda)}</td>
                         <td className="p-2">
                           <Button

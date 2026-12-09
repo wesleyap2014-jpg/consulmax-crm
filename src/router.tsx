@@ -39,7 +39,6 @@ const Parametros = React.lazy(() => import("./pages/Parametros"));
 const TermsLGPD = React.lazy(() => import("./pages/TermsLGPD"));
 const AlterarSenha = React.lazy(() => import("./pages/AlterarSenha"));
 const MeuPerfil = React.lazy(() => import("./pages/MeuPerfilCascata"));
-const CuideSe = React.lazy(() => import("./pages/CuideSe"));
 const LinksUteis = React.lazy(() => import("./pages/LinksUteis"));
 const RankingVendedores = React.lazy(() => import("./pages/RankingVendedores"));
 const PublicConsultorSite = React.lazy(() => import("./pages/PublicConsultorSite"));
@@ -120,7 +119,6 @@ export const router = createBrowserRouter([
           { index: true, element: withSuspense(<Inicio />) },
           { path: "inicio", element: withSuspense(<Inicio />) },
           { path: "perfil", element: withSuspense(<MeuPerfil />) },
-          { path: "cuide-se", element: withSuspense(<CuideSe />) },
           { path: "meu-site-comercial", element: withSuspense(<MeuSiteComercial />) },
 
           { path: "leads", element: <Navigate to="/oportunidades" replace /> },

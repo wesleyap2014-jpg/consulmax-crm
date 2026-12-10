@@ -16,29 +16,6 @@ if (src.includes(oldSuccess) && !src.includes("A leitura detalhada de crédito, 
   changed = true;
 }
 
-const radarButton = `            <Button
-              className="rounded-2xl text-white"
-              style={{ background: C.ruby }}
-              onClick={() => navigate("/radar-ofertas")}
-            >
-              Abrir Radar <ArrowRight className="ml-2 h-4 w-4" />
-            </Button>`;
-
-const chainedButtons = `            <Button
-              variant="outline"
-              className="rounded-2xl border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-              onClick={() => navigate("/robos/area-restrita-maggi")}
-            >
-              <Bot className="mr-2 h-4 w-4" />
-              Área Restrita Maggi
-            </Button>
-${radarButton}`;
-
-if (src.includes(radarButton) && !src.includes('onClick={() => navigate("/robos/area-restrita-maggi")}')) {
-  src = src.replace(radarButton, chainedButtons);
-  changed = true;
-}
-
 if (changed) {
   fs.writeFileSync(file, src);
   console.log("patch central grupos area restrita chain: applied");

@@ -526,7 +526,7 @@ export default function AreaRestritaMaggi() {
             </div>
             <Button variant="outline" onClick={() => navigate("/robos")}>
               <Database className="mr-2 h-4 w-4" />
-              Abrir Central de Grupos
+              Voltar à Central de Robôs
             </Button>
           </div>
         </CardHeader>

@@ -173,6 +173,7 @@ function assemblyValue(
   );
 }
 
+function toBBGroup(row: AnyRow): GrupoCentral {
   const credit = creditRangeFromConfig(row);
   const minCont = lanceLivreFromConfig(row);
   const maior = assemblyValue(row, "maiorPct");

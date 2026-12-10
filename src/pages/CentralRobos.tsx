@@ -80,7 +80,6 @@ function detailText(step: SyncStep) {
   return [base, ...byDetail].filter(Boolean).join(" • ");
 }
 
-function toBBGroup(row: AnyRow): GrupoCentral {
 function newSteps(): SyncStep[] {
   return BB_SEGMENTS.map((s) => ({ ...s, status: "pending" }));
 }

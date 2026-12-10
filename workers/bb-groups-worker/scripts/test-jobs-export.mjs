@@ -38,3 +38,17 @@ assert.equal((await findJobsControl(fakePage([{role:"button",text:"ATUALIZAR DAD
 assert.equal((await findJobsControl(fakePage([{role:"link",text:" Atualizar   Dados ",id:"link"}]),"Atualizar Dados")).id,"link");
 assert.equal((await findJobsControl(fakePage([{role:"button",text:"EXCEL",visible:false,id:"hidden"},{role:"other",text:"Excel",id:"text"}]),"Excel")).id,"text");
 console.log("BBC+ controles: regressões de capitalização, link e texto aprovadas.");
+
+
+import { assemblyDateKey, compareAssemblyVersion, canReuseAssembly, latestAssemblyRow } from "../dist/assemblyFreshness.js";
+const saved = { dataAssembleia:"25/11/2026", assembleia:"016", maiorPct:0.7, menorPct:0.4, medianaPct:0.55, qtdeContemplados:50, updatedAt:"2026-11-26T12:00:00Z" };
+assert.equal(canReuseAssembly({dataAssembleia:"25/11/2026",assembleia:"16"},saved),true);
+assert.equal(canReuseAssembly({dataAssembleia:"25/12/2026",assembleia:"017"},saved),false);
+assert.equal(canReuseAssembly({dataAssembleia:"25/11/2026",assembleia:"017"},saved),false);
+assert.equal(canReuseAssembly(saved,{...saved,menorPct:undefined}),false);
+assert.equal(compareAssemblyVersion({dataAssembleia:"25/10/2026",assembleia:"015"},saved),-1);
+assert.equal(assemblyDateKey("31/11/2026"),null);
+assert.equal(assemblyDateKey("25/11/2026"),assemblyDateKey("2026-11-25"));
+assert.deepEqual(latestAssemblyRow([["001800","099","26/12/2026","1","50","40"],["001765","016","25/11/2026","50","70","40"],["1765","015","25/10/2026","49","60","30"]],"001765"),["001765","016","25/11/2026","50","70","40"]);
+assert.equal(latestAssemblyRow([["001800","099","26/12/2026","1","50","40"]],"001765"),null);
+console.log("BB: comparação de data, número, integridade e seleção da assembleia aprovadas.");

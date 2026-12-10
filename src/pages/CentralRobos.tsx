@@ -38,6 +38,10 @@ type AssemblyProgress = {
   success: number;
   error: number;
   currentGroup: string;
+  updated?: number;
+  unchanged?: number;
+  noResult?: number;
+  inactive?: number;
   running: boolean;
 };
 const C = { ruby: "#A11C27", navy: "#1E293F", gold: "#B5A573" };
@@ -246,6 +250,10 @@ export default function CentralRobos() {
       total: Number(assemblies.total || 0),
       done: Number(assemblies.done || 0),
       success: Number(assemblies.success || 0),
+      updated: assemblies.updated == null ? undefined : Number(assemblies.updated),
+      unchanged: assemblies.unchanged == null ? undefined : Number(assemblies.unchanged),
+      noResult: assemblies.noResult == null ? undefined : Number(assemblies.noResult),
+      inactive: assemblies.inactive == null ? undefined : Number(assemblies.inactive),
       error: Number(assemblies.error || 0),
       currentGroup: String(assemblies.currentGroup || ""),
       running:
@@ -285,7 +293,7 @@ export default function CentralRobos() {
     if (job.status === "success") {
       setSyncMessage({
         type: "ok",
-        text: `Sincronização BB concluída pelo GitHub Actions: ${Number(summary.groupsFound || 0)} grupo(s) processado(s) e ${Number(summary.assembliesSuccess || 0)}/${Number(summary.assembliesTotal || 0)} assembleia(s) atualizada(s).`,
+        text: `Sincronização BB concluída pelo GitHub Actions: ${Number(summary.groupsFound || 0)} grupo(s) processado(s) e ${Number(summary.assembliesSuccess || 0)}/${Number(summary.assembliesTotal || 0)} consulta(s) de assembleia concluída(s).${summary.assembliesUpdated != null ? ` ${Number(summary.assembliesUpdated)} atualizada(s), ${Number(summary.assembliesUnchanged || 0)} sem alteração, ${Number(summary.assembliesNoResult || 0)} sem resultado.` : ""}`,
       });
     } else if (job.status === "partial_error") {
       setSyncMessage({
@@ -679,6 +687,14 @@ export default function CentralRobos() {
                     Erros: <strong>{assemblyProgress.error}</strong>
                   </div>
                 </div>
+                {assemblyProgress.updated !== undefined && (
+                  <div className="mt-2 grid gap-2 md:grid-cols-4 text-xs">
+                    <div className="rounded-2xl border bg-emerald-50 px-3 py-2">Atualizadas: <strong>{assemblyProgress.updated}</strong></div>
+                    <div className="rounded-2xl border bg-slate-50 px-3 py-2">Sem alteração: <strong>{assemblyProgress.unchanged || 0}</strong></div>
+                    <div className="rounded-2xl border bg-slate-50 px-3 py-2">Sem resultado: <strong>{assemblyProgress.noResult || 0}</strong></div>
+                    <div className="rounded-2xl border bg-slate-50 px-3 py-2">Indisponíveis: <strong>{assemblyProgress.inactive || 0}</strong></div>
+                  </div>
+                )}
                 {assemblyErrors.length > 0 && (
                   <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
                     <div className="mb-1 font-bold">Últimos erros:</div>

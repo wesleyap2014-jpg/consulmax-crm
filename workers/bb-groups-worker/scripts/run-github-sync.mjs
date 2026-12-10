@@ -266,17 +266,17 @@ async function runSegment(job, progress, segment) {
   }
 }
 
-async function activeGroups() {
-  const { data, error } = await supabase
-    .from("sim_bb_groups")
-    .select("grupo")
-    .eq("is_active", true)
-    .order("grupo", { ascending: true });
+async function activeGroups(segments = null) {
+  if (segments && !segments.length) return [];
+  let query = supabase.from("sim_bb_groups").select("grupo").eq("is_active", true);
+  if (segments) query = query.in("segmento", segments);
+  const { data, error } = await query.order("grupo", { ascending: true });
 
   if (error) throw error;
   return Array.from(new Set((data || [])
     .map((row) => String(row.grupo || "").trim())
-    .filter((group) => group && group !== "000000")));
+    .filter((group) => /^\d{1,6}$/.test(group) && Number(group)>0)
+    .map(group => group.padStart(6,"0"))));
 }
 
 function isNoAssemblyResultError(error) {
@@ -329,10 +329,15 @@ async function runAssemblyGroup(group) {
 }
 
 async function runAssemblies(job, progress) {
-  const groups = await activeGroups();
+  const verifiedSegments = job.mode === "full" ? Object.entries(progress.segments).filter(([,s])=>s.status === "done").map(([key])=>key) : null;
+  const groups = await activeGroups(verifiedSegments);
   progress.assemblies = {
     total: groups.length,
     done: 0,
+    updated: 0,
+    unchanged: 0,
+    noResult: 0,
+    inactive: 0,
     success: 0,
     error: 0,
     currentGroup: "",
@@ -349,7 +354,12 @@ async function runAssemblies(job, progress) {
     await updateJob(job.id, { current_item: group, progress });
 
     try {
-      await runAssemblyGroup(group);
+      const result = await runAssemblyGroup(group);
+      if (result.status === "unchanged") progress.assemblies.unchanged += 1;
+      else if (result.status === "no_result") progress.assemblies.noResult += 1;
+      else if (result.status === "inactive") progress.assemblies.inactive += 1;
+      else if (result.status === "synced") progress.assemblies.updated += 1;
+      else throw new Error("Status inesperado de consulta de assembleia: " + result.status);
       progress.assemblies.success += 1;
     } catch (error) {
       const message = `Grupo ${group}: ${errorText(error)}`;
@@ -382,6 +392,10 @@ function summarize(job, progress) {
     groupsFound,
     assembliesTotal: Number(assemblies.total || 0),
     assembliesSuccess: Number(assemblies.success || 0),
+    assembliesUpdated: Number(assemblies.updated || 0),
+    assembliesUnchanged: Number(assemblies.unchanged || 0),
+    assembliesNoResult: Number(assemblies.noResult || 0),
+    assembliesInactive: Number(assemblies.inactive || 0),
     assembliesError: Number(assemblies.error || 0),
     failures,
     successes,

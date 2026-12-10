@@ -76,6 +76,39 @@ export function parseJobsRows(data: unknown, expectedCount: number) {
 }
 export type JobsRow = ReturnType<typeof parseJobsRows>[number];
 
+// BBC+ may render controls as uppercase buttons, links, or text inside a clickable wrapper.
+export async function findJobsControl(page: Page, label: string, timeout = 60000) {
+  const escaped = label.replace(/[.*+?^$(){}|[\]\\]/g, "\\export async function readJobsExport(page: Page) {").trim().replace(/\s+/g, "\\s+");
+  const name = new RegExp("^\\s*" + escaped + "\\s*$", "i");
+  const candidates = [
+    page.getByRole("button", { name }),
+    page.getByRole("link", { name }),
+    page.locator("button, a, [role=button]").filter({ hasText: name }),
+    page.getByText(name),
+  ];
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    for (const candidate of candidates) {
+      const count = await candidate.count();
+      for (let i = 0; i < count; i++) {
+        const control = candidate.nth(i);
+        if (await control.isVisible().catch(() => false) && await control.isEnabled().catch(() => false)) return control;
+      }
+    }
+    await page.waitForTimeout(250);
+  }
+  const path = new URL(page.url()).pathname;
+  const presence = await Promise.all(["Todos", "Atualizar Dados", "Excel"].map(async text =>
+    ({ text, visible: await page.getByText(new RegExp("^\\s*" + text + "\\s*$", "i")).first().isVisible().catch(() => false) })));
+  throw new Error("Controle BBC+ indisponível: " + label + " | rota: " + path + " | controles: " + JSON.stringify(presence));
+}
+
+async function clickJobsControl(page: Page, label: string) {
+  const control = await findJobsControl(page, label);
+  await control.click({ timeout: 30000 });
+  console.log("[bb-jobs] Controle acionado: " + label);
+}
+
 export async function readJobsExport(page: Page) {
   const url = new URL(required("BB_ROBOT_PORTAL_URL"));
   if (url.protocol !== "https:" || url.hostname !== "jobs.consorcios.app")
@@ -89,19 +122,22 @@ export async function readJobsExport(page: Page) {
   if (new URL(page.url()).hostname !== url.hostname) throw new Error("Destino inesperado após login Jobs.");
   await menu.click();
   await page.waitForURL(u => u.hostname === url.hostname && u.pathname.replace(/\/$/, "") === "/cartas" && u.searchParams.get("adm") === "BBC", { timeout: 60000 });
-  const all = page.getByRole("button", { name: "Todos", exact: true });
-  await all.click();
-  const refresh = page.getByRole("button", { name: "Atualizar Dados", exact: true });
-  await refresh.click();
+  console.log("[bb-jobs] Login concluído e tabela BBC+ aberta.");
+  await clickJobsControl(page, "Todos");
+  await clickJobsControl(page, "Atualizar Dados");
   await page.waitForLoadState("networkidle", { timeout: 90000 });
-  await refresh.waitFor({ state: "visible", timeout: 90000 });
+  await findJobsControl(page, "Atualizar Dados", 90000);
+  console.log("[bb-jobs] Atualização da tabela finalizada.");
   const count = page.getByText(/^\s*[\d.]+\s+registros\s*$/i).first();
   await count.waitFor({ state: "visible", timeout: 60000 });
   const expectedCount = Number((await count.innerText()).replace(/\D/g, ""));
-  const exportButton = page.getByRole("button", { name: "Excel", exact: true });
+  if (!Number.isSafeInteger(expectedCount) || expectedCount <= 0) throw new Error("Contagem de registros BBC+ inválida.");
+  const exportButton = await findJobsControl(page, "Excel");
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 90000 }), exportButton.click()]);
   if (!download.suggestedFilename().toLowerCase().endsWith(".xlsx")) throw new Error("Download BBC+ não é Excel.");
   const file = await download.path();
   const data = JSON.parse(execFileSync("python3", ["scripts/read-jobs-xlsx.py", file], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }));
-  return parseJobsRows(data, expectedCount);
+  const rows = parseJobsRows(data, expectedCount);
+  console.log("[bb-jobs] Excel validado: " + rows.length + " registros.");
+  return rows;
 }

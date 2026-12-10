@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseJobsRows } from "../dist/jobsPortal.js";
+import { parseJobsRows, findJobsControl } from "../dist/jobsPortal.js";
 import { bbGroupIdentityKey } from "../dist/groupIdentity.js";
 const siglas = ["AI","AU","EE","TC","MO","IM-180","IM-240"];
 const fixture = siglas.map((sigla,i)=>[i===0?0:1825+i,100,9040,sigla,2073+i,"LANCE LIVRE EMBUTIDO FIXO 20",22.32,3,0,50000,626.6,46384,46366,50.3805,400]);
@@ -19,3 +19,22 @@ assert.throws(()=>parseJobsRows(fixture.slice(1),6),/segmentos/);
 assert.throws(()=>parseJobsRows([...fixture,fixture[0]],8),/duplicado/);
 assert.equal(parseJobsRows(fixture.map(r=>r.map((v,i)=>i===5?"LANCE LIVRE":v)),7)[0].permiteLanceEmbutido,false);
 console.log("BBC+ parser: validações aprovadas");
+
+// Regression: the portal can expose an uppercase accessible name or use a link.
+function fakePage(entries) {
+  const loc = (list) => ({
+    count: async () => list.length,
+    nth: i => ({ isVisible: async () => list[i].visible !== false, isEnabled: async () => list[i].enabled !== false, id: list[i].id }),
+    filter: ({hasText}) => loc(list.filter(x => hasText.test(x.text))),
+  });
+  return {
+    getByRole: (role, {name}) => loc(entries.filter(x => x.role === role && name.test(x.text))),
+    locator: () => loc(entries.filter(x => x.role === "button" || x.role === "link")),
+    getByText: name => loc(entries.filter(x => name.test(x.text))),
+    waitForTimeout: async () => {},
+  };
+}
+assert.equal((await findJobsControl(fakePage([{role:"button",text:"ATUALIZAR DADOS",id:"upper"}]),"Atualizar Dados")).id,"upper");
+assert.equal((await findJobsControl(fakePage([{role:"link",text:" Atualizar   Dados ",id:"link"}]),"Atualizar Dados")).id,"link");
+assert.equal((await findJobsControl(fakePage([{role:"button",text:"EXCEL",visible:false,id:"hidden"},{role:"other",text:"Excel",id:"text"}]),"Excel")).id,"text");
+console.log("BBC+ controles: regressões de capitalização, link e texto aprovadas.");

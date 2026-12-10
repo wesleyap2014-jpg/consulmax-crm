@@ -8,6 +8,7 @@ TUNNEL_LOG="${RUNNER_TEMP:-/tmp}/embracon-cloudflared.log"
 TUNNEL_PID=""
 TUNNEL_URL=""
 LAST_STATE=""
+LAST_MESSAGE=""
 FINALIZED="false"
 MAPPING_STARTED=0
 MAPPING_SECONDS=900
@@ -74,6 +75,7 @@ collect_artifacts() {
   if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
     # Only publish sanitized state, never browser logs.
     docker cp "$CONTAINER_NAME:/data/embracon-poc-status.json" "$ARTIFACT_DIR/embracon-poc-status.json" >/dev/null 2>&1 || true
+    docker cp "$CONTAINER_NAME:/data/embracon-convert-groups.json" "$ARTIFACT_DIR/embracon-convert-groups.json" >/dev/null 2>&1 || true
   fi
 }
 
@@ -99,7 +101,7 @@ publish_runtime "starting" "" "Preparando o GitHub Runner do POC Embracon."
 echo "[embracon-github] Construindo imagem Docker."
 docker build -t "$IMAGE_NAME" .
 
-docker run   --detach   --name "$CONTAINER_NAME"   --shm-size=2g   --publish 127.0.0.1:3000:3000   -e AREA_RESTRITA_VNC_PASSWORD   -e CONVERT_ROBOT_USERNAME   -e CONVERT_ROBOT_PASSWORD   -e AREA_RESTRITA_WEEKLY_SYNC_ENABLED=false   -e AREA_RESTRITA_CHAIN_MAGGI_GROUPS=false   -e AREA_RESTRITA_RUN_ON_START=false   "$IMAGE_NAME"   bash /app/scripts/start-embracon-remote.sh   >/dev/null
+docker run   --detach   --name "$CONTAINER_NAME"   --shm-size=2g   --publish 127.0.0.1:3000:3000   -e AREA_RESTRITA_VNC_PASSWORD   -e CONVERT_ROBOT_USERNAME   -e CONVERT_ROBOT_PASSWORD   -e EMBRACON_RUN_MODE   -e AREA_RESTRITA_WEEKLY_SYNC_ENABLED=false   -e AREA_RESTRITA_CHAIN_MAGGI_GROUPS=false   -e AREA_RESTRITA_RUN_ON_START=false   "$IMAGE_NAME"   bash /app/scripts/start-embracon-remote.sh   >/dev/null
 
 echo "[embracon-github] Aguardando navegador remoto."
 healthy=false
@@ -152,10 +154,11 @@ while true; do
     state="$(jq -r '.state // empty' <<<"$payload" 2>/dev/null || true)"
     message="$(jq -r '.message // empty' <<<"$payload" 2>/dev/null || true)"
 
-    if [[ -n "$state" && "$state" != "$LAST_STATE" ]]; then
+    if [[ -n "$state" && ( "$state" != "$LAST_STATE" || "$message" != "$LAST_MESSAGE" ) ]]; then
       echo "[embracon-github] estado=$state mensagem=${message:-—}"
       publish_runtime "$state" "$TUNNEL_URL" "${message:-Execução em andamento.}"
       LAST_STATE="$state"
+      LAST_MESSAGE="$message"
     fi
 
     case "$state" in
@@ -166,6 +169,11 @@ while true; do
           FINALIZED="true"
           exit 0
         fi
+        ;;
+      scan_complete|scan_partial)
+        publish_runtime "$state" "" "$message" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        FINALIZED="true"
+        if [[ "$state" == "scan_complete" ]]; then exit 0; else exit 7; fi
         ;;
       credentials_rejected|password_expired|convert_access_denied|error)
         FINALIZED="true"

@@ -6,6 +6,8 @@ import { chromium } from "playwright";
 // First-party entry allows MSAL to generate fresh state, nonce and PKCE.
 const LOGIN_URL = "https://www.convertmais.com.br/AdminConvertMais/ConvertMaisWeb/login/";
 import { isMicrosoftLogin, isConvertPortal, isConvertLoginRoute, classifyConvertPage } from "./embracon-portal-state.mjs";
+import { scanConvertGroups } from "./embracon-group-scan.mjs";
+const SCAN_GROUPS = process.env.EMBRACON_RUN_MODE === "scan";
 const USERNAME = String(process.env.CONVERT_ROBOT_USERNAME || "").trim();
 const PASSWORD = String(process.env.CONVERT_ROBOT_PASSWORD || "");
 const DATA_DIR = path.resolve(process.env.AREA_RESTRITA_DATA_DIR || "/data");
@@ -220,6 +222,12 @@ async function monitor(chrome, browser) {
         if (state === "convert_access_denied") {
           message = "O portal Convert+ informou acesso negado.";
         } else if (state === "mapping_ready") {
+          if (SCAN_GROUPS) {
+            await setStatus("scanning_groups",{message:"Iniciando varredura de grupos Convert+."});
+            const report=await scanConvertGroups(page,{dataDir:DATA_DIR,onProgress:message=>setStatus("scanning_groups",{message})});
+            await setStatus(report.complete?"scan_complete":"scan_partial",{message:`Varredura ${report.complete?"completa":"parcial"}: ${report.groups.length} grupos únicos; ${report.segments.filter(s=>s.status==="complete").length}/6 segmentos. Consulte o diagnóstico no GitHub. Nenhum dado comercial alterado.`});
+            return;
+          }
           message = "Convert+ acessível. Navegue até a consulta de grupos no navegador remoto.";
         } else {
           message = "Portal Convert+ aberto. Selecione o login Microsoft no navegador remoto, se necessário.";

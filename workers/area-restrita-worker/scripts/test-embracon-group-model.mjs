@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import {SEGMENTS,parseGroupText,consolidate} from "../src/embracon-group-model.mjs";
+const details="Prazo máximo de venda\n80\nPercentual de lance embutido\n25%\nPercentuais de lance fixo permitidos\n50% | 25%";
+const rows=parseGroupText("(Com vaga)\nGrupo - 010000 (Andamento)\n"+details+"\n(Sem vaga)\nGrupo - 010001\n"+details,"automoveis","TABELA SELECT MAIS AUTO");
+assert.equal(rows.length,2);
+assert.deepEqual(rows[0].lances_fixos,[25,50]);
+assert.equal(rows[0].grupo,"010000");
+assert.equal(rows[1].bolsao,true);
+assert.equal(rows[0].prazo_maximo,80);
+assert.equal(rows[0].embutido_max,25);
+assert.throws(()=>parseGroupText("(Com vaga) Grupo - 010000","automoveis","x"),/incompletos/);
+assert.throws(()=>parseGroupText("Grupo - 010000 "+details,"automoveis","x"),/seção/);
+const dup=consolidate([{...rows[0],segmento:"imoveis"},{...rows[0],segmento:"imovel_estendido",bolsao:true}]);
+assert.equal(dup.length,1);assert.deepEqual(dup[0].segmentos,["imoveis","imovel_estendido"]);assert.equal(dup[0].bolsao,false);assert.equal(dup[0].ofertas.length,2);
+assert.equal(SEGMENTS.length,6);
+console.log("Convert+: seis tabelas, campos, Bolsão, consolidação e proteção de leitura aprovados.");

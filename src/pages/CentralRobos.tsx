@@ -523,7 +523,7 @@ export default function CentralRobos() {
         <p className="mt-3 text-white/80">Gerencie integrações, execuções, autenticação e monitoramento das automações do CRM.</p>
       </section>
       <div className="grid gap-3 md:grid-cols-3">
-        <Card><CardContent className="p-5"><h2 className="font-bold">BB Consórcios</h2><p className="text-sm text-slate-500">Grupos e assembleias · execução diária às 07h30 (RO)</p><p className="mt-2 text-sm">Último sucesso automático: {lastBBCronSuccessLabel || "Não registrado"}</p><p className="mt-1 text-sm font-semibold">{activeBBJob?.status || "Sem execução registrada"}</p></CardContent></Card>
+        <Card><CardContent className="p-5"><h2 className="font-bold">BB Consórcios</h2><p className="text-sm text-slate-500">Grupos: Jobs (Excel) · Assembleias: portal antigo · 07h30 (RO)</p><p className="mt-2 text-sm">Último sucesso automático: {lastBBCronSuccessLabel || "Não registrado"}</p><p className="mt-1 text-sm font-semibold">{activeBBJob?.status || "Sem execução registrada"}</p></CardContent></Card>
         <Card><CardContent className="p-5"><h2 className="font-bold">Maggi Consórcios</h2><p className="text-sm text-slate-500">Grupos disponíveis · execução diária às 07h30 (RO)</p><p className="mt-2 text-sm">Último sucesso automático: {lastMaggiCronSuccessLabel || "Não registrado"}</p><p className="mt-1 text-sm font-semibold">{activeMaggiJob?.status || "Sem execução registrada"}</p><Button className="mt-3" variant="outline" onClick={() => navigate("/robos/area-restrita-maggi")}>Área Restrita Maggi <ArrowRight className="ml-2 h-4 w-4"/></Button></CardContent></Card>
         <Card><CardContent className="p-5"><h2 className="font-bold">Embracon</h2><p className="text-sm text-slate-500">Convert+ · acesso experimental, execução manual</p><Button className="mt-3" variant="outline" onClick={() => navigate("/robos/embracon-poc")}>Abrir Convert+ <ArrowRight className="ml-2 h-4 w-4"/></Button><p className="mt-3 text-sm text-slate-500">Newcon · planejado, ainda sem integração</p></CardContent></Card>
       </div>
@@ -593,7 +593,7 @@ export default function CentralRobos() {
                   className="mb-3 flex justify-between text-sm font-semibold"
                   style={{ color: C.navy }}
                 >
-                  <span>1. Grupos BB por segmento</span>
+                  <span>1. Grupos BB · Jobs (Excel)</span>
                   <span>{progress}%</span>
                 </div>
                 <div className="mb-4 h-2 overflow-hidden rounded-full bg-slate-100">
@@ -651,7 +651,7 @@ export default function CentralRobos() {
                   className="mb-3 flex justify-between text-sm font-semibold"
                   style={{ color: C.navy }}
                 >
-                  <span>2. Resultado de assembleias BB</span>
+                  <span>2. Assembleias BB · portal antigo</span>
                   <span>
                     {assemblyProgress.done}/{assemblyProgress.total} •{" "}
                     {assemblyPercent}%

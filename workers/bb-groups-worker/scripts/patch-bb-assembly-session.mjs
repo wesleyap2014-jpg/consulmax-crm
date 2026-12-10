@@ -1,0 +1,86 @@
+import fs from "node:fs";
+const file="src/index.ts";
+let src=fs.readFileSync(file,"utf8");
+if(!src.includes("const sharedBBAssemblySession =")) {
+  const begin=src.indexOf("async function runAssemblyOnce(");
+  const end=src.indexOf('app.post("/sync/bb/assembly-result"',begin);
+  if(begin<0||end<0) throw new Error("Funções BB de assembleias não encontradas.");
+  const code=[
+    'type BBAssemblyBrowser = { browser: Browser; page: Page; searchUrl: string };',
+    'async function openBBAssemblySession(): Promise<BBAssemblyBrowser> {',
+    '  const browser = await launchBrowser();',
+    '  try {',
+    '    const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: "pt-BR" });',
+    '    const page = await context.newPage();',
+    '    await login(page);',
+    '    await openAssemblyResult(page);',
+    '    const searchUrl = page.url();',
+    '    if (!/\\/frm(?:Consulta)?ResultadoAssembl[^/]*\\.aspx$/i.test(new URL(searchUrl).pathname)) throw new Error("Página de resultado BB não confirmada.");',
+    '    await assertAssemblySearchPage(page,searchUrl);',
+    '    log("sessão de assembleias BB autenticada");',
+    '    return { browser,page,searchUrl };',
+    '  } catch (error) { await browser.close().catch(()=>null); throw error; }',
+    '}',
+    'const makeBBAssemblySession = () => new AssemblySession(openBBAssemblySession, item=>item.browser.close());',
+    'const sharedBBAssemblySession = makeBBAssemblySession();',
+    'let bbAssemblyQueue: Promise<unknown> = Promise.resolve();',
+    'function serialBBAssembly<T>(fn:()=>Promise<T>): Promise<T> {',
+    '  const next=bbAssemblyQueue.then(fn,fn);',
+    '  bbAssemblyQueue=next.catch(()=>null);',
+    '  return next;',
+    '}',
+    '',
+    'async function syncBBAssemblyResult(grupo: string, reuseSession = false) {',
+    '  if (!grupo) throw new Error("Informe o número do grupo para buscar resultado de assembleia.");',
+    '  if (!(await loadActiveAssemblyRows(grupo)).length) return { ok: true, status: "inactive", administradora: "bb", found: 0, updated: 0, message: "Grupo indisponível; consulta dispensada." };',
+    '  const session = reuseSession ? sharedBBAssemblySession : makeBBAssemblySession();',
+    '  let stage = "iniciando";',
+    '  try {',
+    '    for (let attempt=1;attempt<=2;attempt++) {',
+    '      let reused=false;',
+    '      try {',
+    '        stage="abrindo ou reutilizando sessão BB";',
+    '        const acquired=await session.acquire(async item=>{',
+    '          if(!item.browser.isConnected()) throw new Error("Navegador BB desconectado.");',
+    '          await prepareAssemblyPage(item.page,item.searchUrl);',
+    '        });',
+    '        const {page,searchUrl}=acquired.item;',
+    '        reused=acquired.reused;',
+    '        log("consulta assembleia BB", { grupo, reused, attempt });',
+    '        stage="buscando resultado de assembleia";',
+    '        await searchAssemblyGroup(page,grupo);',
+    '        await assertAssemblySearchPage(page,searchUrl);',
+    '        const result=await readLatestAssembly(page,grupo);',
+    '        if (result.unchanged) return { ok:true, status:result.inactive?"inactive":"unchanged", administradora:"bb", found:1, updated:0, message:result.inactive?"Grupo indisponível.":"Última assembleia já registrada; histórico preservado.", details:{ grupo,dataAssembleia:result.dataAssembleia,assembleia:result.assembleia } };',
+    '        stage="gravando resultado de assembleia";',
+    '        const saved=await updateGroupAssembly(result);',
+    '        return { ok:true,status:"synced",administradora:"bb",found:1,updated:saved.updated,message:"Resultado de assembleia BB atualizado.",details:{...result,attempts:attempt} };',
+    '      } catch(error: any) {',
+    '        const noResult=isNoAssemblyResultError(error);',
+    '        await session.reset(true);',
+    '        if(noResult && !reused) return { ok:true,status:"no_result",administradora:"bb",found:0,updated:0,message:"Nenhum resultado de assembleia disponível.",details:{grupo,attempts:attempt,noResult:true} };',
+    '        if(attempt===2) { error.stage=error.stage||stage; error.grupo=grupo; throw error; }',
+    '        log("recuperando sessão de assembleias BB", {grupo,stage,attempt});',
+    '      }',
+    '    }',
+    '    throw new Error("Não foi possível consultar assembleia BB.");',
+    '  } finally { if(!reuseSession) await session.reset(); }',
+    '}',
+    '',
+    'app.post("/sync/bb/assembly-session/close", async (req,res)=>{',
+    '  try {',
+    '    assertAuthorized(req);',
+    '    const stats=await serialBBAssembly(async()=>{ await sharedBBAssemblySession.reset(); const stats={...sharedBBAssemblySession.stats}; sharedBBAssemblySession.stats={logins:0,reuses:0,resets:0}; return stats; });',
+    '    return res.json({ok:true,...stats});',
+    '  } catch(error:any) { return res.status(Number(error?.statusCode||500)).json({ok:false,error:error?.message||"Erro ao encerrar sessão BB."}); }',
+    '});',
+    '',
+    '',
+  ].join("\n");
+  src=src.slice(0,begin)+code+src.slice(end);
+  const anchor="    const result = await syncBBAssemblyResult(grupo);";
+  if(!src.includes(anchor)) throw new Error("Endpoint de assembleias BB não encontrado.");
+  src=src.replace(anchor,'    const requestedGroup = grupo;\n    const result = await serialBBAssembly(() => syncBBAssemblyResult(requestedGroup, req.body?.reuseSession === true));');
+  fs.writeFileSync(file,src);
+}
+console.log("patch BB assembly session: applied");

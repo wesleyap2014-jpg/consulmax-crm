@@ -52,3 +52,21 @@ assert.equal(assemblyDateKey("25/11/2026"),assemblyDateKey("2026-11-25"));
 assert.deepEqual(latestAssemblyRow([["001800","099","26/12/2026","1","50","40"],["001765","016","25/11/2026","50","70","40"],["1765","015","25/10/2026","49","60","30"]],"001765"),["001765","016","25/11/2026","50","70","40"]);
 assert.equal(latestAssemblyRow([["001800","099","26/12/2026","1","50","40"]],"001765"),null);
 console.log("BB: comparação de data, número, integridade e seleção da assembleia aprovadas.");
+
+
+import { AssemblySession } from "../dist/assemblySession.js";
+let opened=0, closed=0;
+const session=new AssemblySession(async()=>({id:++opened}),async()=>{closed++});
+assert.deepEqual(await session.acquire(async()=>{}),{item:{id:1},reused:false});
+assert.deepEqual(await session.acquire(async()=>{}),{item:{id:1},reused:true});
+assert.deepEqual(await session.acquire(async()=>{throw Error("expired")}),{item:{id:2},reused:false});
+assert.equal(closed,1);
+assert.deepEqual(session.stats,{logins:2,reuses:1,resets:1});
+await session.reset(true);
+assert.equal(closed,2);
+assert.deepEqual(await session.acquire(async()=>{}),{item:{id:3},reused:false});
+await session.reset();
+await session.reset();
+assert.equal(closed,3);
+assert.deepEqual(session.stats,{logins:3,reuses:1,resets:2});
+console.log("BB: reutilização, recuperação de sessão e encerramento aprovados.");

@@ -138,7 +138,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
 
   const canViewGuide = useCallback(
     (guideKey: string) => {
-      if (guideKey === "tabelas_comissoes") return isAdmin;
+      if (guideKey === "tabelas_comissoes" || guideKey === "central_robos") return isAdmin;
       if (isAdmin && guideKey === "usuarios") return true;
       return permissionAllowed(matrix, guideKey, "view");
     },
@@ -147,6 +147,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
 
   const canInfo = useCallback(
     (guideKey: string, permissionKey: string) => {
+      if (guideKey === "central_robos") return isAdmin;
       if (isAdmin && guideKey === "usuarios" && permissionKey === "access") return true;
       return permissionAllowed(matrix, guideKey, "info", permissionKey);
     },
@@ -155,6 +156,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
 
   const canAction = useCallback(
     (guideKey: string, permissionKey: string) => {
+      if (guideKey === "central_robos") return isAdmin;
       if (
         isAdmin &&
         guideKey === "usuarios" &&

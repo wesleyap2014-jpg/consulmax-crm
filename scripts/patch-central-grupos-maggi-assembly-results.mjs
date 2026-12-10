@@ -5,7 +5,7 @@ const file = path.resolve("src/pages/CentralGrupos.tsx");
 let source = fs.readFileSync(file, "utf8");
 
 const functionStart = source.indexOf("function toMaggiGroup(row: AnyRow): GrupoCentral {");
-const functionEnd = source.indexOf("\nfunction newSteps()", functionStart);
+const functionEnd = source.indexOf("\nexport default function CentralGrupos()", functionStart);
 
 if (functionStart < 0 || functionEnd < 0) {
   throw new Error("Não foi possível localizar a função toMaggiGroup na Central de Grupos.");
@@ -55,7 +55,7 @@ maggiBlock = maggiBlock.replace(oldBlock, newBlock);
 source = source.slice(0, functionStart) + maggiBlock + source.slice(functionEnd);
 
 const updatedFunctionStart = source.indexOf("function toMaggiGroup(row: AnyRow): GrupoCentral {");
-const updatedFunctionEnd = source.indexOf("\nfunction newSteps()", updatedFunctionStart);
+const updatedFunctionEnd = source.indexOf("\nexport default function CentralGrupos()", updatedFunctionStart);
 const updatedMaggiBlock = source.slice(updatedFunctionStart, updatedFunctionEnd);
 
 if (

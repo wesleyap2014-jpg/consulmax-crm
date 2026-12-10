@@ -524,9 +524,9 @@ export default function AreaRestritaMaggi() {
               <CardTitle className="text-lg text-slate-900">Grupos Maggi disponíveis para venda</CardTitle>
               <p className="mt-1 text-sm text-slate-500">Dados gravados pelo leitor das Tabelas de Preços.</p>
             </div>
-            <Button variant="outline" onClick={() => navigate("/central-grupos")}>
+            <Button variant="outline" onClick={() => navigate("/robos")}>
               <Database className="mr-2 h-4 w-4" />
-              Abrir Central de Grupos
+              Voltar à Central de Robôs
             </Button>
           </div>
         </CardHeader>

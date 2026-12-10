@@ -20,9 +20,9 @@ if (!source.includes('"/robos"')) {
   changed = true;
 }
 
-if (!source.includes('to: "/robos/area-restrita-maggi"')) {
+if (!source.includes('to: "/robos"')) {
   const anchor = '          { to: "/parametros", label: "Parâmetros", icon: SlidersHorizontal, end: true },\n';
-  const item = '          { to: "/robos/area-restrita-maggi", label: "Robô Área Restrita", icon: Bot, onlyForWesley: true, end: true },\n';
+  const item = '          { to: "/robos", label: "Central de Robôs", icon: Bot, end: false },\n';
   if (!source.includes(anchor)) throw new Error("Item Parâmetros não encontrado no Sidebar.");
   source = source.replace(anchor, `${anchor}${item}`);
   changed = true;

@@ -119,9 +119,9 @@ export default function EmbraconPoc() {
     <div className="mx-auto max-w-5xl space-y-5 p-4 md:p-6">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <Button variant="ghost" className="mb-2 -ml-3" onClick={() => navigate("/central-grupos")}>
+          <Button variant="ghost" className="mb-2 -ml-3" onClick={() => navigate("/robos")}>
             <ArrowLeft className="mr-2 h-4 w-4" />
-            Central de Grupos
+            Central de Robôs
           </Button>
           <h1 className="text-2xl font-black tracking-tight text-slate-950">POC Embracon · Convert+</h1>
           <p className="mt-1 text-sm text-slate-500">

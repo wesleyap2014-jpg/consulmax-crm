@@ -18,6 +18,7 @@ const AgendaSala = React.lazy(() => import("./pages/AgendaSala"));
 const Simuladores = React.lazy(() => import("./pages/SimuladoresHub"));
 const RadarOfertas = React.lazy(() => import("./pages/RadarOfertas"));
 const CentralGrupos = React.lazy(() => import("./pages/CentralGrupos"));
+const CentralRobos = React.lazy(() => import("./pages/CentralRobos"));
 const AreaRestritaMaggi = React.lazy(() => import("./pages/AreaRestritaMaggi"));
 const EmbraconPoc = React.lazy(() => import("./pages/EmbraconPoc"));
 const AdicionarAdministradora = React.lazy(() => import("./pages/AdicionarAdministradora"));
@@ -155,6 +156,7 @@ export const router = createBrowserRouter([
           { path: "buscar-ofertas", element: <Navigate to="/radar-ofertas" replace /> },
           { path: "central-grupos", element: withSuspense(<CentralGrupos />) },
           { path: "grupos-disponiveis", element: <Navigate to="/central-grupos" replace /> },
+          { path: "robos", element: withSuspense(<CentralRobos />) },
           { path: "robos/area-restrita-maggi", element: withSuspense(<AreaRestritaMaggi />) },
           { path: "area-restrita-maggi", element: <Navigate to="/robos/area-restrita-maggi" replace /> },
           { path: "robos/embracon-poc", element: withSuspense(<EmbraconPoc />) },

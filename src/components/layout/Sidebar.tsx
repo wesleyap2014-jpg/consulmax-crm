@@ -514,7 +514,7 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
           { to: "/tabelas-comissoes", label: "Tabelas/Comissões", icon: Calculator, end: true },
           { to: "/parametros", label: "Parâmetros", icon: SlidersHorizontal, end: true },
           // Ferramenta administrativa preexistente, mantida apenas para usuário autorizado.
-          { to: "/robos/area-restrita-maggi", label: "Robô Área Restrita", icon: Bot, onlyForWesley: true, end: true },
+          { to: "/robos", label: "Central de Robôs", icon: Bot, end: false },
           { to: "/rh", label: "RH", icon: ClipboardList, end: true },
         ],
       },

@@ -4,6 +4,7 @@ import { chromium, Page, Browser } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 import { bbGroupIdentityKey } from "./groupIdentity.js";
 import { readJobsExport, type JobsRow } from "./jobsPortal.js";
+import { compareAssemblyVersion, canReuseAssembly, latestAssemblyRow, groupNumberKey } from "./assemblyFreshness.js";
 
 type SegmentKey =
   | "auto_ipca"
@@ -1028,15 +1029,16 @@ async function syncJobsGroups(segmento: SegmentKey) {
     if (existing) updated++;
     else created++;
   }
-  // Initial migration deliberately does not deactivate absent groups; verify live export first.
+  // Reconcile only after the complete export was validated and this segment was saved.
   const { error } = await supabase.from("sim_bb_groups")
     .upsert(payloads, { onConflict: "identity_key", defaultToNull: false });
   if (error) throw error;
-  log("Jobs: segmento atualizado", { segmento, rows: rows.length, groups: payloads.length, created, updated });
+  const deactivated = await deactivateMissingGroups(segmento, payloads.map(payload => payload.identity_key));
+  log("Jobs: segmento atualizado", { segmento, rows: rows.length, groups: payloads.length, created, updated, deactivated });
   return {
     ok: true, status: "synced", administradora: "bb", segmento,
-    found: payloads.length, created, updated, deactivated: 0,
-    message: "BBC+ Excel validado; grupos ausentes preservados durante a migração.",
+    found: payloads.length, created, updated, deactivated,
+    message: "BBC+ Excel validado; disponibilidade reconciliada com o portal.",
     details: { raw_rows: rows.length, pages: 1, uniqueGroups: payloads.length,
       readDetails: [{ segmento, venda: null, linhas: rows.length, grupos: payloads.length, paginas: 1 }] },
   };

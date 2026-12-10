@@ -32,6 +32,7 @@ const ACTIVE_STATES = new Set([
   "waiting_microsoft_login",
   "waiting_portal_login",
   "mapping_ready",
+  "scanning_groups",
   "submitting_login",
   "waiting_mfa",
   "monitor_warning",
@@ -122,7 +123,7 @@ async function markDispatchError(message: string) {
     .eq("key", SESSION_KEY);
 }
 
-async function dispatchGithubWorkflow() {
+async function dispatchGithubWorkflow(mode: "poc" | "scan") {
   if (!GITHUB_ACTIONS_TOKEN) throw new Error("GITHUB_ACTIONS_TOKEN não está configurado na Vercel.");
 
   const response = await fetch(githubDispatchUrl(), {
@@ -134,7 +135,7 @@ async function dispatchGithubWorkflow() {
       "User-Agent": "consulmax-crm",
       "X-GitHub-Api-Version": GITHUB_API_VERSION,
     },
-    body: JSON.stringify({ ref: GITHUB_ACTIONS_REF }),
+    body: JSON.stringify({ ref: GITHUB_ACTIONS_REF, inputs: { mode } }),
     signal: AbortSignal.timeout(20_000),
   });
 
@@ -203,7 +204,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       await resetRuntimeSession("Aguardando o GitHub disponibilizar o runner Embracon.");
-      await dispatchGithubWorkflow();
+      await dispatchGithubWorkflow(req.body?.action === "scan" ? "scan" : "poc");
 
       return res.status(202).json({
         ...serializeSession(await loadRuntimeSession()),

@@ -30,6 +30,9 @@ type PocEnvelope = {
 };
 
 function stateMeta(state?: string) {
+  if (state === "scanning_groups") return { label: "Buscando grupos", className: "border-blue-200 bg-blue-50 text-blue-700", Icon: Loader2 };
+  if (state === "scan_complete") return { label: "Varredura concluída", className: "border-emerald-200 bg-emerald-50 text-emerald-700", Icon: CheckCircle2 };
+  if (state === "scan_partial") return { label: "Varredura parcial", className: "border-amber-200 bg-amber-50 text-amber-700", Icon: ShieldCheck };
   if (state === "mapping_ready") {
     return { label: "Convert+ aberto · Mapeamento", className: "border-emerald-200 bg-emerald-50 text-emerald-700", Icon: CheckCircle2 };
   }
@@ -92,7 +95,7 @@ export default function EmbraconPoc() {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  async function execute() {
+  async function execute(action: "start" | "scan" = "start") {
     setStarting(true);
     setError(null);
     try {
@@ -100,7 +103,7 @@ export default function EmbraconPoc() {
       const response = await fetch("/api/robots/embracon-poc", {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "start" }),
+        body: JSON.stringify({ action }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok && response.status !== 409) {
@@ -163,11 +166,12 @@ export default function EmbraconPoc() {
           </div>
 
           <div className="flex flex-wrap gap-3">
-            <Button onClick={execute} disabled={busy}>
+            <Button onClick={() => execute("start")} disabled={busy}>
               {starting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
               {busy ? "POC em andamento" : "Executar POC"}
             </Button>
 
+            <Button onClick={() => execute("scan")} disabled={busy} variant="outline">Buscar grupos Convert+ (teste)</Button>
             <Button variant="outline" onClick={() => load()} disabled={refreshing}>
               <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
               Atualizar
@@ -187,6 +191,9 @@ export default function EmbraconPoc() {
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
               Navegue até a consulta de grupos. A janela fica disponível por até 15 minutos, dentro do limite do runner. Nenhum dado comercial será gravado.
             </div>
+          )}
+          {(state === "scan_complete" || state === "scan_partial") && data?.githubRunUrl && (
+            <div className="rounded-2xl border bg-slate-50 p-4 text-sm">Resultado de teste disponível no <a className="underline" href={data.githubRunUrl} target="_blank" rel="noreferrer">GitHub Actions (Artifacts)</a>. Nenhum grupo comercial alterado.</div>
           )}
           {state === "returned_to_convert" && (
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">

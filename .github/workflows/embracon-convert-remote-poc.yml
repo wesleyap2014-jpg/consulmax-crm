@@ -2,6 +2,12 @@ name: Embracon Convert+ - Navegador Remoto POC
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Modo de execução"
+        type: choice
+        options: [poc, scan]
+        default: poc
 
 permissions:
   contents: read
@@ -44,11 +50,14 @@ jobs:
         run: |
           node --check src/embracon-remote-browser.mjs
           node scripts/test-embracon-portal-state.mjs
+          node --check src/embracon-group-scan.mjs
+          node scripts/test-embracon-group-model.mjs
           bash -n scripts/start-embracon-remote.sh scripts/run-embracon-github-poc.sh
 
       - name: Executar POC Embracon
         working-directory: workers/area-restrita-worker
         env:
+          EMBRACON_RUN_MODE: ${{ inputs.mode }}
           AREA_RESTRITA_VNC_PASSWORD: ${{ secrets.AREA_RESTRITA_VNC_PASSWORD }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

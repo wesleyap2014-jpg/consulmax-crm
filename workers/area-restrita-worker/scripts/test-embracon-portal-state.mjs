@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import {isMicrosoftLogin,isConvertPortal,isConvertLoginRoute,classifyConvertPage} from "../src/embracon-portal-state.mjs";
+const entry="https://www.convertmais.com.br/AdminConvertMais/ConvertMaisWeb/login/";
+assert.equal(isMicrosoftLogin("https://login.microsoftonline.com/common/oauth2/v2.0/authorize"),true);
+assert.equal(isMicrosoftLogin("https://login.microsoftonline.com.evil.example/"),false);
+assert.equal(isConvertPortal("http://www.convertmais.com.br/"),false);
+assert.equal(isConvertPortal("https://other.example/?url=www.convertmais.com.br"),false);
+assert.equal(isConvertLoginRoute(entry),true);
+assert.equal(classifyConvertPage(entry,"Entrar com Microsoft",false),"waiting_portal_login");
+assert.equal(classifyConvertPage(entry+"?code=temporary","Convert+",true),"waiting_portal_login");
+assert.equal(classifyConvertPage("https://www.convertmais.com.br/grupos","Grupos disponíveis",true),"mapping_ready");
+assert.equal(classifyConvertPage("https://www.convertmais.com.br/grupos","Access denied",true),"convert_access_denied");
+assert.equal(classifyConvertPage("https://www.convertmais.com.br/grupos","Carregando...",true),"waiting_portal_login");
+console.log("Convert+: origem autorizada, retorno OAuth e estados validados.");

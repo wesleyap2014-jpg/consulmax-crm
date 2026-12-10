@@ -1,0 +1,24 @@
+name: Validar acesso Embracon Convert+
+on:
+  pull_request:
+    paths:
+      - 'workers/area-restrita-worker/src/embracon-*.mjs'
+      - 'workers/area-restrita-worker/scripts/*embracon*.sh'
+      - 'workers/area-restrita-worker/scripts/test-embracon-portal-state.mjs'
+      - '.github/workflows/validate-embracon-poc.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/area-restrita-worker
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          node --check src/embracon-remote-browser.mjs
+          node scripts/test-embracon-portal-state.mjs
+          bash -n scripts/start-embracon-remote.sh scripts/run-embracon-github-poc.sh

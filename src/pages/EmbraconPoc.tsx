@@ -30,6 +30,12 @@ type PocEnvelope = {
 };
 
 function stateMeta(state?: string) {
+  if (state === "mapping_ready") {
+    return { label: "Convert+ aberto · Mapeamento", className: "border-emerald-200 bg-emerald-50 text-emerald-700", Icon: CheckCircle2 };
+  }
+  if (state === "waiting_portal_login") {
+    return { label: "Aguardando acesso ao Convert+", className: "border-blue-200 bg-blue-50 text-blue-700", Icon: LogIn };
+  }
   if (state === "returned_to_convert") {
     return { label: "POC concluído", className: "border-emerald-200 bg-emerald-50 text-emerald-700", Icon: CheckCircle2 };
   }
@@ -177,9 +183,14 @@ export default function EmbraconPoc() {
             </Button>
           </div>
 
+          {state === "mapping_ready" && (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+              Navegue até a consulta de grupos. A janela fica disponível por até 15 minutos, dentro do limite do runner. Nenhum dado comercial será gravado.
+            </div>
+          )}
           {state === "returned_to_convert" && (
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-              A autenticação Microsoft retornou ao Convert+. O primeiro POC de acesso está validado.
+              Acesso ao Convert+ validado. Janela de mapeamento encerrada; nenhuma informação comercial foi gravada.
             </div>
           )}
 

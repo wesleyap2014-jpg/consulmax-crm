@@ -9,6 +9,8 @@ TUNNEL_PID=""
 TUNNEL_URL=""
 LAST_STATE=""
 FINALIZED="false"
+MAPPING_STARTED=0
+MAPPING_SECONDS=900
 MAX_SECONDS="${EMBRACON_GITHUB_TIMEOUT_SECONDS:-2700}"
 RUNTIME_KEY="embracon"
 RUNTIME_STARTED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
@@ -70,7 +72,7 @@ publish_runtime() {
 collect_artifacts() {
   set +e
   if docker inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
-    docker logs "$CONTAINER_NAME" >"$ARTIFACT_DIR/worker-container.log" 2>&1 || true
+    # Only publish sanitized state, never browser logs.
     docker cp "$CONTAINER_NAME:/data/embracon-poc-status.json" "$ARTIFACT_DIR/embracon-poc-status.json" >/dev/null 2>&1 || true
   fi
 }
@@ -139,6 +141,8 @@ while true; do
   now_epoch="$(date +%s)"
   elapsed="$((now_epoch - started_epoch))"
   if (( elapsed >= MAX_SECONDS )); then
+    publish_runtime "error" "" "Tempo limite atingido antes de concluir o mapeamento do Convert+." "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+    FINALIZED="true"
     echo "::error title=POC Embracon::Tempo limite atingido."
     exit 5
   fi
@@ -155,11 +159,13 @@ while true; do
     fi
 
     case "$state" in
-      returned_to_convert)
-        FINALIZED="true"
-        publish_runtime           "returned_to_convert"           ""           "${message:-A autenticação Microsoft retornou ao Convert+. POC concluído.}"           "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-        echo "::notice title=POC Embracon::Autenticação retornou ao Convert+."
-        exit 0
+      mapping_ready)
+        if (( MAPPING_STARTED == 0 )); then MAPPING_STARTED="$now_epoch"; fi
+        if (( now_epoch - MAPPING_STARTED >= MAPPING_SECONDS )); then
+          publish_runtime "returned_to_convert" "" "Acesso Convert+ validado; janela de mapeamento encerrada. Nenhum dado comercial gravado." "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          FINALIZED="true"
+          exit 0
+        fi
         ;;
       credentials_rejected|password_expired|convert_access_denied|error)
         FINALIZED="true"

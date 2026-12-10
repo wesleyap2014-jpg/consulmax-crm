@@ -1,0 +1,27 @@
+name: Validar worker BB Jobs
+on:
+  pull_request:
+    paths:
+      - 'workers/bb-groups-worker/**'
+      - '.github/workflows/sync-bb-consorcios.yml'
+      - '.github/workflows/validate-bb-jobs.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/bb-groups-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: |
+          python3 --version
+          python3 -m py_compile scripts/read-jobs-xlsx.py
+          npm run build
+          npm run test:group-identity
+          node scripts/test-jobs-export.mjs

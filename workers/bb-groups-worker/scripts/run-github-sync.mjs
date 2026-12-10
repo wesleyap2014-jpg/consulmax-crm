@@ -15,14 +15,11 @@ const SEGMENTS = [
 const REQUIRED_ACTION_ENVS = [
   "SUPABASE_URL",
   "SUPABASE_SERVICE_ROLE_KEY",
-  "BB_ROBOT_PORTAL_URL",
-  "BB_ROBOT_USERNAME",
-  "BB_ROBOT_PASSWORD",
 ];
 const missingActionEnvs = REQUIRED_ACTION_ENVS.filter((name) => !process.env[name]);
 if (missingActionEnvs.length) {
   console.log(`[bb-github-sync] Configuração pendente no GitHub Actions: ${missingActionEnvs.join(", ")}.`);
-  process.exit(0);
+  process.exit(1);
 }
 
 const SUPABASE_URL = requiredEnv("SUPABASE_URL");

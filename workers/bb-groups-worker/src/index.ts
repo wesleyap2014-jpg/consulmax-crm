@@ -3,6 +3,7 @@ import express from "express";
 import { chromium, Page, Browser } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 import { bbGroupIdentityKey } from "./groupIdentity.js";
+import { readJobsExport, type JobsRow } from "./jobsPortal.js";
 
 type SegmentKey =
   | "auto_ipca"
@@ -33,6 +34,9 @@ type RawGroupRow = {
   assembleia: string;
   vencimento: string;
   minContemplacaoPct: number;
+  bemRef?: string;
+  parcelaFutura?: number;
+  portalSegment?: string;
   pageIndex: number;
   venda?: string | null;
 };
@@ -265,7 +269,9 @@ async function dismissPostLoginMessages(page: Page) {
 async function login(page: Page) {
   log("login iniciado");
 
-  await page.goto(requiredEnv("BB_ROBOT_PORTAL_URL"), {
+  const legacy = new URL(requiredEnv("BB_LEGACY_PORTAL_URL"));
+  if (legacy.protocol !== "https:" || legacy.hostname === "jobs.consorcios.app") throw new Error("URL do portal legado inválida.");
+  await page.goto(legacy.href, {
     waitUntil: "domcontentloaded",
     timeout: 60000,
   });
@@ -287,7 +293,7 @@ async function login(page: Page) {
           'input[id*="usuario" i]',
           "input:not([type])",
         ],
-    requiredEnv("BB_ROBOT_USERNAME")
+    requiredEnv("BB_LEGACY_USERNAME")
   );
 
   await fillFirstVisible(
@@ -301,7 +307,7 @@ async function login(page: Page) {
           'input[id*="senha" i]',
           'input[id*="password" i]',
         ],
-    requiredEnv("BB_ROBOT_PASSWORD")
+    requiredEnv("BB_LEGACY_PASSWORD")
   );
 
   if (submitSelector) {
@@ -688,6 +694,7 @@ function buildGroupPayloads(rows: RawGroupRow[]) {
         prazo: Number(row.prazo || 0),
         vagas: Number(row.vagas || 0),
         bem: String(row.bem || ""),
+        ...(row.bemRef !== undefined ? { bemRef: row.bemRef, parcelaFutura: row.parcelaFutura, portalSegment: row.portalSegment } : {}),
         taxaAdmPct: Number(row.taxaAdmPct || 0),
         fundoReservaPct: Number(row.fundoReservaPct || 0),
         seguroPct: Number(row.seguroPct || 0),
@@ -967,6 +974,74 @@ async function syncBBGroups(segmento: SegmentKey): Promise<SyncResult> {
   }
 }
 
+
+let jobsSnapshot: Promise<JobsRow[]> | null = null;
+
+async function downloadJobsSnapshot() {
+  const browser = await launchBrowser();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: "pt-BR", acceptDownloads: true });
+    try {
+      return await readJobsExport(await context.newPage());
+    } finally {
+      await context.close().catch(() => null);
+    }
+  } finally {
+    await browser.close().catch(() => null);
+  }
+}
+
+async function getJobsSnapshot() {
+  // One validated export per runner (full or single segment job).
+  if (!jobsSnapshot) {
+    jobsSnapshot = (async () => {
+      try { return await downloadJobsSnapshot(); }
+      catch (error) {
+        log("Jobs: primeira tentativa de exportação falhou; nova sessão", { error: String((error as Error).message).slice(0, 300) });
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        return downloadJobsSnapshot();
+      }
+    })();
+  }
+  return jobsSnapshot;
+}
+
+async function syncJobsGroups(segmento: SegmentKey) {
+  const snapshot = await getJobsSnapshot();
+  const rows = snapshot.filter(row => row.segmento === segmento);
+  if (!rows.length) throw new Error("Segmento ausente na exportação BBC+.");
+  const payloads = buildGroupPayloads(rows);
+  // Preserve noncommercial config and assembly history from the legacy portal.
+  const { data: previous, error: readError } = await supabase.from("sim_bb_groups")
+    .select("id,identity_key,config,is_active").eq("segmento", segmento);
+  if (readError) throw readError;
+  const byKey = new Map((previous || []).map(row => [row.identity_key, row]));
+  let created = 0;
+  let updated = 0;
+  for (const payload of payloads) {
+    const existing = byKey.get(payload.identity_key);
+    payload.config = {
+      ...(existing?.config && typeof existing.config === "object" ? existing.config : {}),
+      ...payload.config, source: "bb-jobs-excel",
+      snapshotRecords: snapshot.length,
+    };
+    if (existing) updated++;
+    else created++;
+  }
+  // Initial migration deliberately does not deactivate absent groups; verify live export first.
+  const { error } = await supabase.from("sim_bb_groups")
+    .upsert(payloads, { onConflict: "identity_key", defaultToNull: false });
+  if (error) throw error;
+  log("Jobs: segmento atualizado", { segmento, rows: rows.length, groups: payloads.length, created, updated });
+  return {
+    ok: true, status: "synced", administradora: "bb", segmento,
+    found: payloads.length, created, updated, deactivated: 0,
+    message: "BBC+ Excel validado; grupos ausentes preservados durante a migração.",
+    details: { raw_rows: rows.length, pages: 1, uniqueGroups: payloads.length,
+      readDetails: [{ segmento, venda: null, linhas: rows.length, grupos: payloads.length, paginas: 1 }] },
+  };
+}
+
 app.get("/health", (_req, res) => {
   res.json({
     ok: true,
@@ -983,7 +1058,7 @@ app.post("/sync/bb/groups", async (req, res) => {
 
     segmento = validateSegment(req.body?.segmento);
 
-    const result = await syncBBGroups(segmento);
+    const result = await syncJobsGroups(segmento);
 
     return res.status(200).json(result);
   } catch (error: any) {

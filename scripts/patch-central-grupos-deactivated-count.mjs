@@ -1,6 +1,6 @@
 import fs from "node:fs";
 
-const file = "src/pages/CentralGrupos.tsx";
+const file = "src/pages/CentralRobos.tsx";
 
 if (!fs.existsSync(file)) {
   console.log("patch central grupos deactivated count: file not found");

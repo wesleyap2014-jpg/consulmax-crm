@@ -43,6 +43,8 @@ const INFO_ALIASES: Record<string, Record<string, string[]>> = {
     groups: ["grupo", "segmento", "credito", "crédito", "prazo"],
     fees: ["taxa", "adm", "fr", "fundo", "seguro"],
     assembly: ["assembleia", "lance", "mediana", "maior", "menor"],
+  },
+  central_robos: {
     robot_status: ["sincronizacao", "sincronização", "robo", "robô", "status"],
   },
   propostas: {

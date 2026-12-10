@@ -5,45 +5,16 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
   ArrowRight,
-  Bot,
-  CheckCircle2,
   Clock3,
   Database,
   Loader2,
   RefreshCw,
   Search,
   SlidersHorizontal,
-  XCircle,
 } from "lucide-react";
 
 type AnyRow = Record<string, any>;
-type StepStatus = "pending" | "running" | "done" | "error";
 type MedianSort = "none" | "asc" | "desc";
-type SyncMode = "bb" | "bb_segment" | "bb_assemblies" | null;
-type SyncReadDetail = {
-  segmento?: string;
-  venda?: string | null;
-  linhas?: number;
-  grupos?: number;
-  paginas?: number;
-};
-type SyncStep = {
-  key: string;
-  label: string;
-  status: StepStatus;
-  found?: number;
-  message?: string;
-  rawRows?: number;
-  readDetails?: SyncReadDetail[];
-};
-type AssemblyProgress = {
-  total: number;
-  done: number;
-  success: number;
-  error: number;
-  currentGroup: string;
-  running: boolean;
-};
 type GrupoCentral = {
   id: string;
   origem: "bb" | "maggi";
@@ -64,19 +35,6 @@ type GrupoCentral = {
 };
 
 const C = { ruby: "#A11C27", navy: "#1E293F", gold: "#B5A573" };
-const BB_SEGMENTS = [
-  { key: "auto_ipca", label: "Auto IPCA" },
-  { key: "auto_fipe", label: "Auto FIPE" },
-  { key: "outros_bens", label: "Outros Bens" },
-  { key: "pesados", label: "Pesados" },
-  { key: "motocicleta", label: "Motocicleta" },
-  { key: "imoveis", label: "Imóveis" },
-];
-const MAGGI_SEGMENTS = [
-  { key: "automoveis", label: "Automóveis" },
-  { key: "imoveis", label: "Imóveis" },
-];
-
 function brMoney(v: number) {
   return (Number(v) || 0).toLocaleString("pt-BR", {
     style: "currency",
@@ -215,19 +173,6 @@ function assemblyValue(
   );
 }
 
-function detailText(step: SyncStep) {
-  const details = step.readDetails || [];
-  if (!details.length && step.rawRows === undefined) return null;
-  const base =
-    step.rawRows !== undefined ? `${step.rawRows} linha(s) lida(s)` : null;
-  const byDetail = details.map(
-    (d) =>
-      `${d.venda ? `${d.venda}: ` : ""}${Number(d.linhas || 0)} linha(s), ${Number(d.grupos || 0)} grupo(s), ${Number(d.paginas || 0)} pág.`,
-  );
-  return [base, ...byDetail].filter(Boolean).join(" • ");
-}
-
-function toBBGroup(row: AnyRow): GrupoCentral {
   const credit = creditRangeFromConfig(row);
   const minCont = lanceLivreFromConfig(row);
   const maior = assemblyValue(row, "maiorPct");
@@ -310,13 +255,6 @@ function toMaggiGroup(row: AnyRow): GrupoCentral {
     ativo: row.is_active !== false,
   };
 }
-function newSteps(): SyncStep[] {
-  return BB_SEGMENTS.map((s) => ({ ...s, status: "pending" }));
-}
-function newMaggiSteps(): SyncStep[] {
-  return MAGGI_SEGMENTS.map((s) => ({ ...s, status: "pending" }));
-}
-
 export default function CentralGrupos() {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
@@ -327,43 +265,18 @@ export default function CentralGrupos() {
   const [status, setStatus] = useState("ativos");
   const [segmento, setSegmento] = useState("todos");
   const [medianSort, setMedianSort] = useState<MedianSort>("none");
-  const [syncing, setSyncing] = useState<SyncMode>(null);
-  const [maggiSyncing, setMaggiSyncing] = useState(false);
-  const [syncingSegment, setSyncingSegment] = useState<string | null>(null);
-  const [syncMessage, setSyncMessage] = useState<{
-    type: "ok" | "warn" | "error";
-    text: string;
-  } | null>(null);
-  const [syncSteps, setSyncSteps] = useState<SyncStep[]>([]);
-  const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress>({
-    total: 0,
-    done: 0,
-    success: 0,
-    error: 0,
-    currentGroup: "",
-    running: false,
-  });
-  const [assemblyErrors, setAssemblyErrors] = useState<string[]>([]);
   const [lastBBCronSuccess, setLastBBCronSuccess] = useState<string | null>(
     null,
   );
   const [lastMaggiCronSuccess, setLastMaggiCronSuccess] = useState<
     string | null
   >(null);
-  const [activeBBJob, setActiveBBJob] = useState<AnyRow | null>(null);
-  const [activeMaggiJob, setActiveMaggiJob] = useState<AnyRow | null>(null);
-  const [maggiSteps, setMaggiSteps] = useState<SyncStep[]>([]);
-
+  const [loadError, setLoadError] = useState("");
   async function load() {
     setLoading(true);
-    const [
-      bbRes,
-      maggiRes,
-      bbStatusRes,
-      maggiStatusRes,
-      bbJobRes,
-      maggiJobRes,
-    ] = await Promise.all([
+    setLoadError("");
+    try {
+      const [bbRes, maggiRes, bbStatusRes, maggiStatusRes] = await Promise.all([
       supabase
         .from("sim_bb_groups")
         .select("*")
@@ -382,368 +295,17 @@ export default function CentralGrupos() {
         .select("last_success_at")
         .eq("key", "maggi_groups_cron")
         .maybeSingle(),
-      supabase
-        .from("robot_sync_jobs")
-        .select("*")
-        .eq("administradora", "bb")
-        .order("requested_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-      supabase
-        .from("robot_sync_jobs")
-        .select("*")
-        .eq("administradora", "maggi")
-        .order("requested_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-    ]);
-    setBb((bbRes.data || []) as AnyRow[]);
-    setMaggi((maggiRes.data || []) as AnyRow[]);
-    setLastBBCronSuccess(bbStatusRes.data?.last_success_at || null);
-    setLastMaggiCronSuccess(maggiStatusRes.data?.last_success_at || null);
-    if (bbJobRes.data) applyBBJob(bbJobRes.data);
-    if (maggiJobRes.data) applyMaggiJob(maggiJobRes.data);
-    setLoading(false);
+      ]);
+      if (!bbRes.error) setBb((bbRes.data || []) as AnyRow[]);
+      if (!maggiRes.error) setMaggi((maggiRes.data || []) as AnyRow[]);
+      setLastBBCronSuccess(bbStatusRes.data?.last_success_at || null);
+      setLastMaggiCronSuccess(maggiStatusRes.data?.last_success_at || null);
+      const error = bbRes.error || maggiRes.error;
+      if (error) setLoadError(error.message);
+    } catch (error: any) { setLoadError(error?.message || "Falha ao carregar grupos."); }
+    finally { setLoading(false); }
   }
-
-  async function callRobot(
-    administradora: "bb" | "maggi",
-    payload: Record<string, any> = {},
-  ) {
-    const { data } = await supabase.auth.getSession();
-    const sessionToken = data.session?.access_token;
-    if (!sessionToken)
-      throw new Error("Sessão expirada. Faça login novamente.");
-    const response = await fetch("/api/robots/sync-groups", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${sessionToken}`,
-      },
-      body: JSON.stringify({ administradora, ...payload }),
-    });
-    const rawText = await response.text();
-    let json: any = {};
-    try {
-      json = rawText ? JSON.parse(rawText) : {};
-    } catch {
-      json = {};
-    }
-    const rawPreview = rawText
-      ? rawText
-          .replace(/<[^>]*>/g, " ")
-          .replace(/\s+/g, " ")
-          .trim()
-          .slice(0, 600)
-      : "";
-    const message =
-      json?.message ||
-      json?.error ||
-      rawPreview ||
-      `Robô retornou HTTP ${response.status} sem mensagem em JSON.`;
-    if (!response.ok) throw new Error(`HTTP ${response.status}: ${message}`);
-    return { json, message };
-  }
-
-  function applyBBJob(job: AnyRow) {
-    setActiveBBJob(job);
-    const jobProgress =
-      job.progress && typeof job.progress === "object" ? job.progress : {};
-    const segmentProgress =
-      jobProgress.segments && typeof jobProgress.segments === "object"
-        ? jobProgress.segments
-        : {};
-    const relevantSegments =
-      job.mode === "segment"
-        ? new Set([job.segment])
-        : new Set(BB_SEGMENTS.map((item) => item.key));
-
-    if (job.mode === "assemblies") {
-      setSyncSteps([]);
-    } else {
-      setSyncSteps(
-        newSteps()
-          .filter((step) => relevantSegments.has(step.key))
-          .map((step) => {
-            const item = segmentProgress[step.key] || {};
-            return {
-              ...step,
-              status: item.status || "pending",
-              found: Number(item.found || 0),
-              rawRows:
-                item.rawRows === undefined
-                  ? undefined
-                  : Number(item.rawRows || 0),
-              readDetails: Array.isArray(item.readDetails)
-                ? item.readDetails
-                : [],
-              message:
-                item.message ||
-                (job.status === "pending"
-                  ? job.current_stage || "Aguardando GitHub Actions"
-                  : "Aguardando"),
-            } as SyncStep;
-          }),
-      );
-    }
-
-    const assemblies = jobProgress.assemblies || {};
-    setAssemblyProgress({
-      total: Number(assemblies.total || 0),
-      done: Number(assemblies.done || 0),
-      success: Number(assemblies.success || 0),
-      error: Number(assemblies.error || 0),
-      currentGroup: String(assemblies.currentGroup || ""),
-      running:
-        job.status === "running" &&
-        (job.mode === "full" || job.mode === "assemblies") &&
-        String(job.current_stage || "")
-          .toLowerCase()
-          .includes("assemble"),
-    });
-    setAssemblyErrors(
-      Array.isArray(assemblies.errors) ? assemblies.errors.slice(0, 6) : [],
-    );
-
-    const isActive = job.status === "pending" || job.status === "running";
-    if (isActive) {
-      const mode: SyncMode =
-        job.mode === "segment"
-          ? "bb_segment"
-          : job.mode === "assemblies"
-            ? "bb_assemblies"
-            : "bb";
-      setSyncing(mode);
-      setSyncingSegment(job.mode === "segment" ? job.segment : null);
-      setSyncMessage({
-        type: "warn",
-        text:
-          job.status === "pending"
-            ? `${job.current_stage || "GitHub Actions acionado"}. A execução começará assim que o GitHub disponibilizar a máquina.`
-            : `${job.current_stage || "Sincronização BB em andamento"}${job.current_item ? `: ${job.current_item}` : ""}.`,
-      });
-      return;
-    }
-
-    setSyncing(null);
-    setSyncingSegment(null);
-    const summary = job.summary || {};
-    if (job.status === "success") {
-      setSyncMessage({
-        type: "ok",
-        text: `Sincronização BB concluída pelo GitHub Actions: ${Number(summary.groupsFound || 0)} grupo(s) processado(s) e ${Number(summary.assembliesSuccess || 0)}/${Number(summary.assembliesTotal || 0)} assembleia(s) atualizada(s).`,
-      });
-    } else if (job.status === "partial_error") {
-      setSyncMessage({
-        type: "warn",
-        text:
-          job.error_message || "Sincronização BB concluída com erros parciais.",
-      });
-    } else if (job.status === "error") {
-      setSyncMessage({
-        type: "error",
-        text:
-          job.error_message || "A sincronização BB falhou no GitHub Actions.",
-      });
-    }
-  }
-
-  async function refreshBBJob(jobId?: string) {
-    let query = supabase
-      .from("robot_sync_jobs")
-      .select("*")
-      .eq("administradora", "bb");
-    query = jobId
-      ? query.eq("id", jobId)
-      : query.order("requested_at", { ascending: false }).limit(1);
-    const { data, error } = await query.maybeSingle();
-    if (error) throw error;
-    if (data) applyBBJob(data);
-    return data;
-  }
-
-  function applyMaggiJob(job: AnyRow) {
-    setActiveMaggiJob(job);
-    const jobProgress =
-      job.progress && typeof job.progress === "object" ? job.progress : {};
-    const segmentProgress =
-      jobProgress.segments && typeof jobProgress.segments === "object"
-        ? jobProgress.segments
-        : {};
-    const relevantSegments =
-      job.mode === "segment"
-        ? new Set([job.segment])
-        : new Set(MAGGI_SEGMENTS.map((item) => item.key));
-    setMaggiSteps(
-      newMaggiSteps()
-        .filter((step) => relevantSegments.has(step.key))
-        .map((step) => {
-          const item = segmentProgress[step.key] || {};
-          return {
-            ...step,
-            status: item.status || "pending",
-            found: Number(item.found || 0),
-            rawRows:
-              item.rawRows === undefined
-                ? undefined
-                : Number(item.rawRows || 0),
-            message:
-              item.message ||
-              (job.status === "pending"
-                ? job.current_stage || "Aguardando GitHub Actions"
-                : "Aguardando"),
-          } as SyncStep;
-        }),
-    );
-
-    const isActive = job.status === "pending" || job.status === "running";
-    setMaggiSyncing(isActive);
-    if (isActive) {
-      setSyncMessage({
-        type: "warn",
-        text:
-          job.status === "pending"
-            ? `${job.current_stage || "GitHub Actions acionado"}. A execução começará assim que o GitHub disponibilizar a máquina.`
-            : `${job.current_stage || "Sincronização Maggi em andamento"}${job.current_item ? `: ${job.current_item}` : ""}.`,
-      });
-      return;
-    }
-
-    const summary = job.summary || {};
-    if (job.status === "success") {
-      setSyncMessage({
-        type: "ok",
-        text: `Sincronização Maggi concluída pelo GitHub Actions: ${Number(summary.groupsFound || 0)} grupo(s) disponível(is) em ${Number(summary.segmentsSuccess || 0)} segmento(s).`,
-      });
-    } else if (job.status === "error") {
-      setSyncMessage({
-        type: "error",
-        text:
-          job.error_message ||
-          "A sincronização Maggi falhou no GitHub Actions.",
-      });
-    }
-  }
-
-  async function refreshMaggiJob(jobId?: string) {
-    let query = supabase
-      .from("robot_sync_jobs")
-      .select("*")
-      .eq("administradora", "maggi");
-    query = jobId
-      ? query.eq("id", jobId)
-      : query.order("requested_at", { ascending: false }).limit(1);
-    const { data, error } = await query.maybeSingle();
-    if (error) throw error;
-    if (data) applyMaggiJob(data);
-    return data;
-  }
-
-  async function queueBB(
-    payload: Record<string, any>,
-    mode: Exclude<SyncMode, null>,
-    segmentKey?: string,
-  ) {
-    setSyncing(mode);
-    setSyncingSegment(segmentKey || null);
-    setSyncMessage(null);
-    setAssemblyErrors([]);
-    if (mode !== "bb_assemblies")
-      setSyncSteps(
-        mode === "bb_segment"
-          ? newSteps().filter((step) => step.key === segmentKey)
-          : newSteps(),
-      );
-    else setSyncSteps([]);
-    setAssemblyProgress({
-      total: 0,
-      done: 0,
-      success: 0,
-      error: 0,
-      currentGroup: "",
-      running: false,
-    });
-
-    try {
-      const { json, message } = await callRobot("bb", payload);
-      const job = json?.details?.job;
-      if (job) applyBBJob(job);
-      else if (json?.details?.job_id) await refreshBBJob(json.details.job_id);
-      setSyncMessage({ type: "warn", text: message });
-    } catch (err: any) {
-      setSyncing(null);
-      setSyncingSegment(null);
-      setSyncMessage({
-        type: "error",
-        text: err?.message || "Erro ao adicionar a sincronização BB à fila.",
-      });
-    }
-  }
-
-  async function syncBBFullQueue() {
-    await queueBB({}, "bb");
-  }
-
-  async function syncBBSegment(item: { key: string; label: string }) {
-    await queueBB({ segmento: item.key }, "bb_segment", item.key);
-  }
-
-  async function syncBBAssembliesOnly() {
-    await queueBB({ tipo: "assembleia" }, "bb_assemblies");
-  }
-
-  async function queueMaggi(payload: Record<string, any> = {}) {
-    setMaggiSyncing(true);
-    setSyncMessage(null);
-    setMaggiSteps(newMaggiSteps());
-    try {
-      const { json, message } = await callRobot("maggi", payload);
-      const job = json?.details?.job;
-      if (job) applyMaggiJob(job);
-      else if (json?.details?.job_id)
-        await refreshMaggiJob(json.details.job_id);
-      setSyncMessage({ type: "warn", text: message });
-    } catch (err: any) {
-      setMaggiSyncing(false);
-      setSyncMessage({
-        type: "error",
-        text: err?.message || "Erro ao adicionar a sincronização Maggi à fila.",
-      });
-    }
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
-  useEffect(() => {
-    if (!activeBBJob || !["pending", "running"].includes(activeBBJob.status))
-      return;
-    const interval = window.setInterval(async () => {
-      try {
-        const job = await refreshBBJob(activeBBJob.id);
-        if (job && !["pending", "running"].includes(job.status)) await load();
-      } catch (error) {
-        console.error("Erro ao acompanhar sincronização BB:", error);
-      }
-    }, 5000);
-    return () => window.clearInterval(interval);
-  }, [activeBBJob?.id, activeBBJob?.status]);
-  useEffect(() => {
-    if (
-      !activeMaggiJob ||
-      !["pending", "running"].includes(activeMaggiJob.status)
-    )
-      return;
-    const interval = window.setInterval(async () => {
-      try {
-        const job = await refreshMaggiJob(activeMaggiJob.id);
-        if (job && !["pending", "running"].includes(job.status)) await load();
-      } catch (error) {
-        console.error("Erro ao acompanhar sincronização Maggi:", error);
-      }
-    }, 5000);
-    return () => window.clearInterval(interval);
-  }, [activeMaggiJob?.id, activeMaggiJob?.status]);
+  useEffect(() => { load(); }, []);
   const grupos = useMemo(
     () => [...bb.map(toBBGroup), ...maggi.map(toMaggiGroup)],
     [bb, maggi],
@@ -777,21 +339,6 @@ export default function CentralGrupos() {
 
   const ativos = grupos.filter((g) => g.ativo).length;
   const comMediana = grupos.filter((g) => g.medianaPct !== null).length;
-  const finished = syncSteps.filter(
-    (s) => s.status === "done" || s.status === "error",
-  ).length;
-  const progress = syncSteps.length
-    ? Math.round((finished / syncSteps.length) * 100)
-    : 0;
-  const assemblyPercent = assemblyProgress.total
-    ? Math.round((assemblyProgress.done / assemblyProgress.total) * 100)
-    : 0;
-  const maggiFinished = maggiSteps.filter(
-    (step) => step.status === "done" || step.status === "error",
-  ).length;
-  const maggiProgress = maggiSteps.length
-    ? Math.round((maggiFinished / maggiSteps.length) * 100)
-    : 0;
   const lastBBCronSuccessLabel = formatSyncDate(lastBBCronSuccess);
   const lastMaggiCronSuccessLabel = formatSyncDate(lastMaggiCronSuccess);
   function toggleMedianSort() {
@@ -841,301 +388,16 @@ export default function CentralGrupos() {
           hint="Base para ranquear lance livre"
         />
       </div>
-      <Card className="rounded-[28px] border bg-white/80 shadow-sm backdrop-blur">
-        <CardContent className="grid gap-4 p-5 md:grid-cols-[auto_1fr_auto] md:items-start">
-          <div
-            className="flex h-12 w-12 items-center justify-center rounded-2xl text-white"
-            style={{ background: C.navy }}
-          >
-            <Bot className="h-5 w-5" />
+      <Card className="rounded-[28px] border bg-white/80 shadow-sm">
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-5">
+          <div className="space-y-1 text-sm text-slate-600">
+            <div className="flex items-center gap-2 font-semibold"><Clock3 className="h-4 w-4"/>Últimas atualizações automáticas (RO)</div>
+            <div>BB: {lastBBCronSuccessLabel || "Não registrada"} · Maggi: {lastMaggiCronSuccessLabel || "Não registrada"}</div>
           </div>
-          <div>
-            <h2 className="font-black" style={{ color: C.navy }}>
-              Robô das administradoras
-            </h2>
-            <p className="text-sm text-slate-600">
-              As sincronizações BB e Maggi são executadas com Chrome e
-              Playwright no GitHub Actions. Cada administradora possui sua fila
-              e seu acompanhamento independente. A atualização automática ocorre
-              diariamente às 7h30, no horário de Rondônia; os comandos manuais
-              são enviados imediatamente pela API.
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <div
-                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${lastBBCronSuccessLabel ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-600"}`}
-              >
-                <Clock3 className="h-3.5 w-3.5" />
-                {lastBBCronSuccessLabel
-                  ? `Último sucesso automático BB: ${lastBBCronSuccessLabel} (RO)`
-                  : "BB ainda sem sincronização automática concluída"}
-              </div>
-              <div
-                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${lastMaggiCronSuccessLabel ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-600"}`}
-              >
-                <Clock3 className="h-3.5 w-3.5" />
-                {lastMaggiCronSuccessLabel
-                  ? `Último sucesso automático Maggi: ${lastMaggiCronSuccessLabel} (RO)`
-                  : "Maggi ainda sem sincronização automática concluída"}
-              </div>
-            </div>
-            {activeBBJob &&
-              ["pending", "running"].includes(activeBBJob.status) && (
-                <div className="mr-2 mt-3 inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  BB:{" "}
-                  {activeBBJob.status === "pending"
-                    ? activeBBJob.current_stage || "aguardando GitHub Actions"
-                    : activeBBJob.current_stage || "em execução"}
-                </div>
-              )}
-            {activeMaggiJob &&
-              ["pending", "running"].includes(activeMaggiJob.status) && (
-                <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Maggi:{" "}
-                  {activeMaggiJob.status === "pending"
-                    ? activeMaggiJob.current_stage ||
-                      "aguardando GitHub Actions"
-                    : activeMaggiJob.current_stage || "em execução"}
-                </div>
-              )}
-            {syncSteps.length > 0 && (
-              <div className="mt-4 rounded-3xl border bg-white p-4">
-                <div
-                  className="mb-3 flex justify-between text-sm font-semibold"
-                  style={{ color: C.navy }}
-                >
-                  <span>1. Grupos BB por segmento</span>
-                  <span>{progress}%</span>
-                </div>
-                <div className="mb-4 h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{ width: `${progress}%`, background: C.ruby }}
-                  />
-                </div>
-                <div className="grid gap-2 md:grid-cols-2">
-                  {syncSteps.map((step) => (
-                    <div
-                      key={step.key}
-                      className="flex items-start gap-2 rounded-2xl border bg-slate-50 px-3 py-2 text-xs"
-                    >
-                      {step.status === "running" && (
-                        <Loader2 className="mt-0.5 h-4 w-4 animate-spin text-amber-600" />
-                      )}
-                      {step.status === "done" && (
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 text-emerald-600" />
-                      )}
-                      {step.status === "error" && (
-                        <XCircle className="mt-0.5 h-4 w-4 text-red-600" />
-                      )}
-                      {step.status === "pending" && (
-                        <span className="mt-1 h-3 w-3 rounded-full border border-slate-300" />
-                      )}
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-800">
-                          {step.label}
-                        </div>
-                        <div className="text-slate-500">
-                          {step.status === "done"
-                            ? `${step.found || 0} grupo(s) processado(s)`
-                            : step.message || "Aguardando"}
-                        </div>
-                        {step.status === "done" && detailText(step) && (
-                          <div className="mt-1 text-[11px] leading-snug text-slate-500">
-                            {detailText(step)}
-                          </div>
-                        )}
-                        {step.status === "error" && (
-                          <div className="mt-1 max-w-[420px] break-words text-[11px] leading-snug text-red-600">
-                            {step.message}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {assemblyProgress.total > 0 && (
-              <div className="mt-4 rounded-3xl border bg-white p-4">
-                <div
-                  className="mb-3 flex justify-between text-sm font-semibold"
-                  style={{ color: C.navy }}
-                >
-                  <span>2. Resultado de assembleias BB</span>
-                  <span>
-                    {assemblyProgress.done}/{assemblyProgress.total} •{" "}
-                    {assemblyPercent}%
-                  </span>
-                </div>
-                <div className="mb-3 h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{ width: `${assemblyPercent}%`, background: C.gold }}
-                  />
-                </div>
-                <div className="text-xs text-slate-600">
-                  {assemblyProgress.running
-                    ? `Sincronizando grupo ${assemblyProgress.currentGroup}...`
-                    : "Fila de assembleias concluída."}
-                </div>
-                <div className="mt-3 grid gap-2 md:grid-cols-3 text-xs">
-                  <div className="rounded-2xl border bg-slate-50 px-3 py-2">
-                    Total: <strong>{assemblyProgress.total}</strong>
-                  </div>
-                  <div className="rounded-2xl border bg-emerald-50 px-3 py-2 text-emerald-700">
-                    Sucesso: <strong>{assemblyProgress.success}</strong>
-                  </div>
-                  <div className="rounded-2xl border bg-red-50 px-3 py-2 text-red-700">
-                    Erros: <strong>{assemblyProgress.error}</strong>
-                  </div>
-                </div>
-                {assemblyErrors.length > 0 && (
-                  <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                    <div className="mb-1 font-bold">Últimos erros:</div>
-                    {assemblyErrors.map((error, index) => (
-                      <div key={`${index}-${error}`} className="truncate">
-                        {error}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {maggiSteps.length > 0 && (
-              <div className="mt-4 rounded-3xl border bg-white p-4">
-                <div
-                  className="mb-3 flex justify-between text-sm font-semibold"
-                  style={{ color: C.navy }}
-                >
-                  <span>Grupos Maggi disponíveis</span>
-                  <span>{maggiProgress}%</span>
-                </div>
-                <div className="mb-4 h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{ width: `${maggiProgress}%`, background: C.gold }}
-                  />
-                </div>
-                <div className="grid gap-2 md:grid-cols-2">
-                  {maggiSteps.map((step) => (
-                    <div
-                      key={step.key}
-                      className="flex items-start gap-2 rounded-2xl border bg-slate-50 px-3 py-2 text-xs"
-                    >
-                      {step.status === "running" && (
-                        <Loader2 className="mt-0.5 h-4 w-4 animate-spin text-amber-600" />
-                      )}
-                      {step.status === "done" && (
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 text-emerald-600" />
-                      )}
-                      {step.status === "error" && (
-                        <XCircle className="mt-0.5 h-4 w-4 text-red-600" />
-                      )}
-                      {step.status === "pending" && (
-                        <span className="mt-1 h-3 w-3 rounded-full border border-slate-300" />
-                      )}
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-800">
-                          {step.label}
-                        </div>
-                        <div
-                          className={
-                            step.status === "error"
-                              ? "break-words text-red-600"
-                              : "text-slate-500"
-                          }
-                        >
-                          {step.status === "done"
-                            ? `${step.found || 0} grupo(s) disponível(is)`
-                            : step.message || "Aguardando"}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            {syncMessage && (
-              <div
-                className={`mt-3 rounded-2xl border px-3 py-2 text-sm ${syncMessage.type === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : syncMessage.type === "warn" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-red-200 bg-red-50 text-red-800"}`}
-              >
-                {syncMessage.text}
-              </div>
-            )}
-          </div>
-          <div className="flex flex-col gap-2 md:min-w-[220px]">
-            <Button
-              variant="outline"
-              className="rounded-2xl"
-              disabled={!!syncing}
-              onClick={syncBBFullQueue}
-            >
-              {syncing === "bb" ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Bot className="mr-2 h-4 w-4" />
-              )}
-              Sincronizar BB completo
-            </Button>
-            <div className="rounded-2xl border bg-slate-50 p-3">
-              <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                Grupos BB 1 a 1
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {BB_SEGMENTS.map((item) => (
-                  <Button
-                    key={item.key}
-                    variant="outline"
-                    className="h-auto rounded-xl px-2 py-2 text-[11px] leading-tight"
-                    disabled={!!syncing}
-                    onClick={() => syncBBSegment(item)}
-                  >
-                    {syncing === "bb_segment" && syncingSegment === item.key ? (
-                      <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                    ) : null}
-                    {item.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              className="rounded-2xl"
-              disabled={!!syncing}
-              onClick={syncBBAssembliesOnly}
-            >
-              {syncing === "bb_assemblies" ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Bot className="mr-2 h-4 w-4" />
-              )}
-              Só Assembleias BB
-            </Button>
-            <Button
-              variant="outline"
-              className="rounded-2xl"
-              disabled={maggiSyncing}
-              onClick={() => queueMaggi()}
-            >
-              {maggiSyncing ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Bot className="mr-2 h-4 w-4" />
-              )}
-              Sincronizar Maggi
-            </Button>
-            <Button
-              className="rounded-2xl text-white"
-              style={{ background: C.ruby }}
-              onClick={() => navigate("/radar-ofertas")}
-            >
-              Abrir Radar <ArrowRight className="ml-2 h-4 w-4" />
-            </Button>
-          </div>
+          <Button className="rounded-2xl text-white" style={{ background: C.ruby }} onClick={() => navigate("/radar-ofertas")}>Abrir Radar <ArrowRight className="ml-2 h-4 w-4"/></Button>
         </CardContent>
       </Card>
+      {loadError && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">Não foi possível atualizar todos os grupos: {loadError}</div>}
       <Card className="rounded-[28px] border bg-white/80 shadow-sm backdrop-blur">
         <CardContent className="p-5 space-y-4">
           <div className="flex items-center gap-2">
@@ -1300,3 +562,4 @@ function Metric({
     </Card>
   );
 }
+

@@ -52,9 +52,11 @@ const ACTION_ALIASES: Record<string, Record<string, string[]>> = {
   },
   central_grupos: {
     filter: ["filtrar", "aplicar filtros", "limpar filtros"],
+    edit: ["editar grupo", "salvar grupo"],
+  },
+  central_robos: {
     sync: ["sincronizar", "atualizar grupos", "sincronização", "sincronizacao"],
     run_robot: ["executar robô", "executar robo", "rodar robô", "rodar robo", "buscar grupos"],
-    edit: ["editar grupo", "salvar grupo"],
   },
   propostas: {
     create: ["nova proposta", "criar proposta", "gerar proposta"],

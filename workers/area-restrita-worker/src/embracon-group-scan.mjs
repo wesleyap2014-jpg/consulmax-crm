@@ -25,27 +25,57 @@ async function waitRoute(page,route){
   await page.waitForURL(u=>isConvertPortal(u.href)&&route.test(u.pathname),{timeout:25000});
   assertRoute(page,route);
 }
-async function selectOption(page,placeholder,wanted){
-  const targetNorm=norm(wanted);
-  for(const select of await page.locator("select").all()) {
-    if(!await select.isVisible()) continue;
-    const options=await select.locator("option").evaluateAll(els=>els.map(e=>({label:e.textContent,value:e.value,disabled:e.disabled})));
-    if(!options.some(o=>norm(o.label)===norm(placeholder))) continue;
-    const choice=options.find(o=>norm(o.label)===targetNorm&&!o.disabled);
-    if(!choice) throw Error("Opção não encontrada: "+wanted);
-    await select.selectOption(choice.value);
-    return;
+async function selectOption(page,placeholder,wanted,{singleFallback=false}={}){
+  const targetNorm=norm(wanted),placeholderNorm=norm(placeholder);
+  const started=Date.now(),deadline=started+22000;
+  let opened=false,singleSince=0,singleValue=null,optionCount=0;
+  while(Date.now()<deadline){
+    assertRoute(page,/\/simulacao\/?$/i);
+    let native=false;
+    for(const select of await page.locator("select").all()){
+      if(!await select.isVisible().catch(()=>false)) continue;
+      const options=await select.locator("option").evaluateAll(els=>els.map(e=>({label:e.textContent,value:e.value,disabled:e.disabled})));
+      if(!options.some(o=>norm(o.label)===placeholderNorm)) continue;
+      native=true;
+      const available=options.filter(o=>!o.disabled&&norm(o.label)!==placeholderNorm&&norm(o.label)&&o.value);
+      optionCount=available.length;
+      const choice=available.find(o=>norm(o.label)===targetNorm);
+      if(await select.isEnabled()){
+        if(choice){await select.selectOption(choice.value,{timeout:5000});return choice.label.trim();}
+        // A uniquely available list can be used for discovery; never guess between multiple lists.
+        if(singleFallback&&available.length===1){
+          if(singleValue!==available[0].value){singleSince=Date.now();singleValue=available[0].value;}
+          if(Date.now()-singleSince>=2500&&Date.now()-started>=4000){
+            await select.selectOption(available[0].value,{timeout:5000});
+            return available[0].label.trim();
+          }
+        }else{singleValue=null;singleSince=0;}
+      }
+      break;
+    }
+    if(!native){
+      if(!opened){
+        const control=await visible(page.getByRole("combobox",{name:exact(placeholder)}).or(page.getByText(exact(placeholder))));
+        if(control&&await control.isEnabled().catch(()=>false)){
+          await control.click({timeout:1500}).then(()=>{opened=true;}).catch(()=>null);
+        }
+      }
+      if(opened){
+        const choice=await visible(page.getByRole("option",{name:exact(wanted)}).or(page.getByText(exact(wanted))));
+        if(choice){await choice.click({timeout:5000});return wanted;}
+        const list=page.locator('[role="option"],li,option,button,a,span,div');
+        const matches=await list.evaluateAll((els,n)=>els.map((e,i)=>({i,t:(e.innerText||e.textContent||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim().toUpperCase()})).filter(e=>e.t===n).map(e=>e.i),targetNorm);
+        for(const i of matches){const el=list.nth(i);if(await el.isVisible()){await el.click({timeout:5000});return wanted;}}
+        // Retry opening if a disabled custom dropdown ignored the first click.
+        if(Date.now()-started>3000&&Date.now()%2000<300){
+          const control=await visible(page.getByText(exact(placeholder)));
+          if(control&&await control.getAttribute("aria-expanded")==="false") opened=false;
+        }
+      }
+    }
+    await page.waitForTimeout(300);
   }
-  await clickText(page,placeholder);
-  const choice=await visible(page.getByText(exact(wanted)).or(page.getByRole("option",{name:exact(wanted)})));
-  if(!choice) {
-    // Accent differences between portal labels and the configured reference are allowed; no fuzzy selection.
-    const list=page.locator('[role="option"],li,option,button,a,span,div');
-    const matches=await list.evaluateAll((els,n)=>els.map((e,i)=>({i,t:(e.innerText||e.textContent||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim().toUpperCase()})).filter(e=>e.t===n).map(e=>e.i),targetNorm);
-    for(const i of matches){const el=list.nth(i);if(await el.isVisible()){await el.click({timeout:10000});return;}}
-    throw Error("Opção não encontrada: "+wanted);
-  }
-  await choice.click({timeout:10000});
+  throw Error("Opção não encontrada: "+wanted+" (opções nativas disponíveis: "+optionCount+")");
 }
 async function settle(page){
   await page.waitForLoadState("domcontentloaded").catch(()=>null);
@@ -57,7 +87,12 @@ async function openSearch(page,cfg){
   assertRoute(page,/\/simulacao\/?$/i);
   await clickText(page,cfg.label);
   await selectOption(page,"Selecione uma tabela",cfg.table);
-  await selectOption(page,"Selecione uma lista de preço","Tabelas Nacionais");
+  // The table selection loads the dependent price list asynchronously.
+  await settle(page);
+  const priceList=await selectOption(page,"Selecione uma lista de preço","Tabelas Nacionais",{singleFallback:true});
+  return await finishSearch(page,priceList);
+}
+async function finishSearch(page,priceList){
   await settle(page);
   // Keep the full default credit range. Discover the portal's complete list of terms.
   await clickText(page,"Prazo");
@@ -71,6 +106,7 @@ async function openSearch(page,cfg){
   await clickText(page,"Encontrar Grupo");
   await waitRoute(page,/\/simulacao\/condicoes\/?$/i);
   await page.getByText(exact("Planos encontrados")).first().waitFor({timeout:20000});
+  return priceList;
 }
 async function planCards(page) {
   return page.locator("body").evaluate(body=>{
@@ -147,7 +183,9 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
     try{
       if(Date.now()>deadline) throw Error("Limite de tempo de varredura.");
       await onProgress("Consultando "+cfg.label+" · "+cfg.table);
-      await openSearch(page,cfg);
+      seg.stage="seleção de tabela e lista de preço";
+      seg.price_list=await openSearch(page,cfg);
+      seg.stage="leitura dos planos";
       const plans=await scanPageScroll(page,()=>planCards(page));
       if(!plans.length) throw Error("Nenhum plano reconhecido.");
       seg.plans=plans.length;
@@ -155,7 +193,9 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
       for(const plan of plans){
         if(Date.now()>deadline) throw Error("Limite de tempo de varredura.");
         await onProgress(cfg.label+" · plano "+(seg.processed+1)+"/"+seg.plans+" · "+consolidate(observations).length+" grupos encontrados");
+        seg.stage="abrir plano";
         await openPlan(page,plan.key);
+        seg.stage="leitura dos grupos";
         const txt=await groupText(page);
         const rows=parseGroupText(txt,cfg.segment,cfg.table);
         observations.push(...rows);seg.processed++;
@@ -167,6 +207,7 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
         }
       }
       seg.status="complete";
+      seg.stage="concluído";
     }catch(error){
       // No URLs, page contents or credentials in diagnostic messages.
       const msg=String(error?.message||"");

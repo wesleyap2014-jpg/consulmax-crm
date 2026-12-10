@@ -30,6 +30,8 @@ const ACTIVE_STATES = new Set([
   "starting_browser",
   "browser_ready",
   "waiting_microsoft_login",
+  "waiting_portal_login",
+  "mapping_ready",
   "submitting_login",
   "waiting_mfa",
   "monitor_warning",

@@ -43,6 +43,7 @@ jobs:
         working-directory: workers/area-restrita-worker
         run: |
           node --check src/embracon-remote-browser.mjs
+          node scripts/test-embracon-portal-state.mjs
           bash -n scripts/start-embracon-remote.sh scripts/run-embracon-github-poc.sh
 
       - name: Executar POC Embracon

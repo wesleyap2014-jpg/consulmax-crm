@@ -3,10 +3,9 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { chromium } from "playwright";
 
-const LOGIN_URL = String(
-  process.env.CONVERT_MICROSOFT_LOGIN_URL
-  || "https://login.microsoftonline.com/d3b1fece-6695-49c0-8903-60fd690d0941/oauth2/v2.0/authorize?client_id=cfafb6bf-75bd-483b-8df2-dfdc568bbd1f&scope=openid%20profile%20offline_access&redirect_uri=https%3A%2F%2Fwww.convertmais.com.br%2FAdminConvertMais%2FConvertMaisWeb%2Flogin&client-request-id=029595db-37a9-4330-9de1-67344fff32c9&response_mode=fragment&response_type=code&x-client-SKU=msal.js.browser&x-client-VER=2.31.0&client_info=1&code_challenge=ihu1qzL8bmXN0vsSxFblF_2SMjzlv7YzzTjCUVqkB_4&code_challenge_method=S256&prompt=select_account&nonce=0b9189db-c66e-4c49-b486-1e4d63e9456b&state=eyJpZCI6IjFkMmEyMGExLTVhMTUtNGU2MC05MDQ4LWUzMDVlNWNiYTY1NiIsIm1ldGEiOnsiaW50ZXJhY3Rpb25UeXBlIjoicmVkaXJlY3QifX0%3D"
-).trim();
+// First-party entry allows MSAL to generate fresh state, nonce and PKCE.
+const LOGIN_URL = "https://www.convertmais.com.br/AdminConvertMais/ConvertMaisWeb/login/";
+import { isMicrosoftLogin, isConvertPortal, isConvertLoginRoute, classifyConvertPage } from "./embracon-portal-state.mjs";
 const USERNAME = String(process.env.CONVERT_ROBOT_USERNAME || "").trim();
 const PASSWORD = String(process.env.CONVERT_ROBOT_PASSWORD || "");
 const DATA_DIR = path.resolve(process.env.AREA_RESTRITA_DATA_DIR || "/data");
@@ -190,6 +189,8 @@ async function driveAutomaticLogin(page, state) {
 async function monitor(chrome, browser) {
   let previousState = "";
   let previousUrl = "";
+  let microsoftSeen = false;
+  let portalClickAt = 0;
   const auto = {
     accountChoiceHandled: false,
     emailSubmitted: false,
@@ -202,23 +203,34 @@ async function monitor(chrome, browser) {
     try {
       const context = browser.contexts()[0];
       const pages = context?.pages() || [];
-      const page = pages.find((candidate) => /microsoftonline\.com|convertmais\.com\.br/i.test(candidate.url())) || pages[0] || null;
+      const page = [...pages].reverse().find(candidate => isMicrosoftLogin(candidate.url())) || [...pages].reverse().find(candidate => isConvertPortal(candidate.url())) || pages[0] || null;
       const currentUrl = page?.url() || "";
       const text = page ? clean(await page.locator("body").innerText({ timeout: 3000 }).catch(() => "")) : "";
 
       let state = "browser_ready";
       let message = "Navegador do POC Embracon iniciado.";
 
-      if (/login\.microsoftonline\.com/i.test(currentUrl) && page) {
+      if (isMicrosoftLogin(currentUrl) && page) {
+        microsoftSeen = true;
         const automatic = await driveAutomaticLogin(page, auto);
         state = automatic.state;
         message = automatic.message;
-      } else if (/convertmais\.com\.br/i.test(currentUrl)) {
-        const denied = /access denied|acesso negado|forbidden|request rejected|not authorized/i.test(text);
-        state = denied ? "convert_access_denied" : "returned_to_convert";
-        message = denied
-          ? "A autenticação retornou ao Convert+, mas o portal recusou o acesso."
-          : "A autenticação Microsoft retornou ao Convert+. POC de acesso concluído.";
+      } else if (isConvertPortal(currentUrl) && page) {
+        state = classifyConvertPage(currentUrl, text, microsoftSeen);
+        if (state === "convert_access_denied") {
+          message = "O portal Convert+ informou acesso negado.";
+        } else if (state === "mapping_ready") {
+          message = "Convert+ acessível. Navegue até a consulta de grupos no navegador remoto.";
+        } else {
+          message = "Portal Convert+ aberto. Selecione o login Microsoft no navegador remoto, se necessário.";
+          if (!microsoftSeen && Date.now() - portalClickAt > 10000 && isConvertLoginRoute(currentUrl)) {
+            const cta = page.getByRole("button", {name: /^(?:entrar|acessar|login|sign in)(?: com| with)? (?:a )?microsoft$/i}).or(page.getByRole("link", {name: /^(?:entrar|acessar|login|sign in)(?: com| with)? (?:a )?microsoft$/i})).first();
+            if (await cta.isVisible().catch(()=>false)) {
+              portalClickAt = Date.now();
+              await cta.click({timeout:5000}).catch(()=>null);
+            }
+          }
+        }
       }
 
       if (state !== previousState || currentUrl !== previousUrl) {
@@ -237,7 +249,7 @@ async function monitor(chrome, browser) {
         previousState = "monitor_warning";
         await setStatus("monitor_warning", {
           message: "O navegador está aberto, mas o monitor não conseguiu ler a guia atual.",
-          error: clean(error?.message || error).slice(0, 500),
+          error: "Falha técnica no navegador.",
         });
       }
     }
@@ -298,8 +310,8 @@ async function main() {
 main().catch(async (error) => {
   await setStatus("error", {
     message: "Falha ao iniciar o POC Embracon.",
-    error: clean(error?.message || error).slice(0, 500),
+    error: "Falha técnica no navegador.",
   }).catch(() => null);
-  console.error(`[embracon-poc] ${clean(error?.message || error)}`);
+  console.error("[embracon-poc] falha na inicialização do navegador");
   process.exit(1);
 });

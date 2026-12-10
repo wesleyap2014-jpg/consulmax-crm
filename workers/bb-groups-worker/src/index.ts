@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { bbGroupIdentityKey } from "./groupIdentity.js";
 import { readJobsExport, type JobsRow } from "./jobsPortal.js";
 import { compareAssemblyVersion, canReuseAssembly, latestAssemblyRow, groupNumberKey } from "./assemblyFreshness.js";
+import { AssemblySession, prepareAssemblyPage, assertAssemblySearchPage } from "./assemblySession.js";
 
 type SegmentKey =
   | "auto_ipca"

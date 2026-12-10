@@ -291,7 +291,7 @@ function isDestroyedExecutionContextError(error) {
 
 async function runAssemblyGroup(group) {
   try {
-    return await callWorker("/sync/bb/assembly-result", { grupo: group });
+    return await callWorker("/sync/bb/assembly-result", { grupo: group, reuseSession: true });
   } catch (error) {
     if (isNoAssemblyResultError(error)) {
       return {
@@ -312,7 +312,7 @@ async function runAssemblyGroup(group) {
     await delay(1500);
 
     try {
-      return await callWorker("/sync/bb/assembly-result", { grupo: group });
+      return await callWorker("/sync/bb/assembly-result", { grupo: group, reuseSession: true });
     } catch (retryError) {
       if (isNoAssemblyResultError(retryError)) {
         return {
@@ -349,6 +349,7 @@ async function runAssemblies(job, progress) {
     progress,
   });
 
+  try {
   for (const group of groups) {
     progress.assemblies.currentGroup = group;
     await updateJob(job.id, { current_item: group, progress });
@@ -371,6 +372,15 @@ async function runAssemblies(job, progress) {
     await updateJob(job.id, { progress });
   }
 
+  } finally {
+    try {
+      const stats = await callWorker("/sync/bb/assembly-session/close", {});
+      progress.assemblies.sessionLogins = Number(stats.logins || 0);
+      progress.assemblies.sessionReuses = Number(stats.reuses || 0);
+      progress.assemblies.sessionResets = Number(stats.resets || 0);
+      log("sessão BB encerrada", { logins: stats.logins, reuses: stats.reuses, resets: stats.resets });
+    } catch (error) { log("falha ao encerrar sessão BB", { error: errorText(error) }); }
+  }
   progress.assemblies.currentGroup = "";
   await updateJob(job.id, { current_item: "", progress });
 }
@@ -396,6 +406,9 @@ function summarize(job, progress) {
     assembliesUnchanged: Number(assemblies.unchanged || 0),
     assembliesNoResult: Number(assemblies.noResult || 0),
     assembliesInactive: Number(assemblies.inactive || 0),
+    assembliesSessionLogins: Number(assemblies.sessionLogins || 0),
+    assembliesSessionReuses: Number(assemblies.sessionReuses || 0),
+    assembliesSessionResets: Number(assemblies.sessionResets || 0),
     assembliesError: Number(assemblies.error || 0),
     failures,
     successes,

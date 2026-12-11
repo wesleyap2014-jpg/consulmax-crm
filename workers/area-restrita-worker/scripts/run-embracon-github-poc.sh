@@ -91,6 +91,7 @@ cleanup() {
   if [[ -n "$TUNNEL_PID" ]]; then
     kill "$TUNNEL_PID" >/dev/null 2>&1 || true
   fi
+  if [[ -n "${TUNNEL_CONTAINER:-}" ]]; then docker rm -f "$TUNNEL_CONTAINER" >/dev/null 2>&1 || true; fi
   docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
   return "$exit_code"
 }
@@ -118,19 +119,44 @@ if [[ "$healthy" != "true" ]]; then
   exit 3
 fi
 
-: >"$TUNNEL_LOG"
-docker run --rm --network host cloudflare/cloudflared:2026.10.3   tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:3000   >"$TUNNEL_LOG" 2>&1 &
-TUNNEL_PID=$!
-
-for _ in $(seq 1 90); do
-  TUNNEL_URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG" | head -n 1 || true)"
+TUNNEL_CONTAINER="consulmax-embracon-cloudflared"
+for attempt in 1 2 3; do
+  publish_runtime "starting" "" "Preparando acesso remoto (tentativa $attempt/3)."
+  echo "[embracon-github] Criando túnel remoto: tentativa $attempt/3."
+  : >"$TUNNEL_LOG"
+  docker rm -f "$TUNNEL_CONTAINER" >/dev/null 2>&1 || true
+  docker run --rm --name "$TUNNEL_CONTAINER" --network host cloudflare/cloudflared:2026.10.3 \
+    tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:3000 >"$TUNNEL_LOG" 2>&1 &
+  TUNNEL_PID=$!
+  TUNNEL_URL=""
+  for _ in $(seq 1 90); do
+    candidate="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG" | head -n 1 || true)"
+    if [[ -n "$candidate" ]] && curl --fail --silent --max-time 8 "$candidate/health" >/dev/null 2>&1; then
+      TUNNEL_URL="$candidate"
+      break
+    fi
+    if ! kill -0 "$TUNNEL_PID" >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
   if [[ -n "$TUNNEL_URL" ]]; then break; fi
-  if ! kill -0 "$TUNNEL_PID" >/dev/null 2>&1; then break; fi
-  sleep 1
+  # Log only a categorical cause; never expose the remote URL or raw tunnel output.
+  reason="túnel não confirmado"
+  if grep -qiE '429|rate.limit|too many requests' "$TUNNEL_LOG"; then reason="limite de requisições do provedor";
+  elif grep -qiE 'unauthorized|denied|forbidden' "$TUNNEL_LOG"; then reason="acesso recusado pelo provedor";
+  elif grep -qiE 'timeout|deadline exceeded|connection refused|no such host' "$TUNNEL_LOG"; then reason="falha de rede ou timeout";
+  elif grep -qiE 'manifest unknown|pull access denied' "$TUNNEL_LOG"; then reason="imagem do túnel indisponível"; fi
+  echo "[embracon-github] Tentativa $attempt/3 falhou: $reason."
+  docker rm -f "$TUNNEL_CONTAINER" >/dev/null 2>&1 || true
+  kill "$TUNNEL_PID" >/dev/null 2>&1 || true
+  wait "$TUNNEL_PID" 2>/dev/null || true
+  TUNNEL_PID=""
+  if (( attempt < 3 )); then sleep "$((attempt * 10))"; fi
 done
 
 if [[ -z "$TUNNEL_URL" ]]; then
-  echo "::error title=POC Embracon::Não foi possível criar o acesso remoto."
+  publish_runtime "error" "" "Não foi possível criar o acesso remoto após três tentativas. A autenticação e a extração não foram iniciadas." "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  FINALIZED="true"
+  echo "::error title=POC Embracon::Falha ao criar o acesso remoto após três tentativas."
   exit 4
 fi
 

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
+import { isJobsSourceError, skipJobsSegments, groupFailureCounts } from "../dist/jobsRetry.js";
 
 const SEGMENTS = [
   "auto_ipca",
@@ -260,6 +261,7 @@ async function runSegment(job, progress, segment) {
     return { ok: true, result };
   } catch (error) {
     const message = errorText(error);
+    if (isJobsSourceError(message)) return { ok: false, sourceError: true, error: message };
     progress.segments[segment] = { status: "error", message };
     await updateJob(job.id, { progress });
     return { ok: false, error: message };
@@ -329,8 +331,10 @@ async function runAssemblyGroup(group) {
 }
 
 async function runAssemblies(job, progress) {
-  const verifiedSegments = job.mode === "full" ? Object.entries(progress.segments).filter(([,s])=>s.status === "done").map(([key])=>key) : null;
-  const groups = await activeGroups(verifiedSegments);
+  // Availability is reconciled only from validated Excel. Assembly history has its own
+  // authenticated source; query all currently active numbered groups even if BBC+ failed.
+  const groups = await activeGroups();
+  const usingSavedGroups = job.mode === "full" && !!(progress.groupsSourceError || Object.values(progress.segments).some(s=>s.status !== "done"));
   progress.assemblies = {
     total: groups.length,
     done: 0,
@@ -344,7 +348,7 @@ async function runAssemblies(job, progress) {
     errors: [],
   };
   await updateJob(job.id, {
-    current_stage: "Sincronizando assembleias BB",
+    current_stage: usingSavedGroups ? "Sincronizando assembleias BB (grupos ativos cadastrados)" : "Sincronizando assembleias BB",
     current_item: "",
     progress,
   });
@@ -387,11 +391,10 @@ async function runAssemblies(job, progress) {
 
 function summarize(job, progress) {
   const segmentResults = Object.values(progress.segments || {});
-  const segmentsSuccess = segmentResults.filter((item) => item.status === "done").length;
-  const segmentsError = segmentResults.filter((item) => item.status === "error").length;
+  const {segmentsSuccess,segmentsError,segmentsSkipped,groupsSourceFailures,failures:groupFailures} = groupFailureCounts(progress);
   const groupsFound = segmentResults.reduce((total, item) => total + Number(item.found || 0), 0);
   const assemblies = progress.assemblies || {};
-  const failures = segmentsError + Number(assemblies.error || 0);
+  const failures = groupFailures + Number(assemblies.error || 0);
   const successes = segmentsSuccess + Number(assemblies.success || 0);
 
   return {
@@ -399,6 +402,9 @@ function summarize(job, progress) {
     segment: job.segment,
     segmentsSuccess,
     segmentsError,
+    segmentsSkipped,
+    groupsSourceFailures,
+    groupsSourceError: progress.groupsSourceError || null,
     groupsFound,
     assembliesTotal: Number(assemblies.total || 0),
     assembliesSuccess: Number(assemblies.success || 0),
@@ -450,7 +456,13 @@ async function executeJob(job) {
 
     const segments = job.mode === "full" ? SEGMENTS : job.mode === "segment" ? [job.segment] : [];
     for (const segment of segments) {
-      await runSegment(job, progress, segment);
+      const result = await runSegment(job, progress, segment);
+      if (result.sourceError) {
+        skipJobsSegments(progress, segments, result.error);
+        log("BBC+ indisponível; exportação compartilhada não validada", { skipped: segments.length, reason: progress.groupsSourceError });
+        await updateJob(job.id, { current_stage: "BBC+ indisponível — grupos preservados", current_item: "", progress });
+        break;
+      }
     }
 
     if (job.mode === "full" || job.mode === "assemblies") {
@@ -466,7 +478,9 @@ async function executeJob(job) {
         : "error";
     const errorMessage = status === "success"
       ? null
-      : `${summary.failures} etapa(s) terminaram com erro. Consulte o progresso e os logs do GitHub Actions.`;
+      : summary.groupsSourceFailures
+        ? `BBC+ indisponível: ${summary.segmentsSkipped} segmento(s) não consultado(s); última disponibilidade preservada.${job.mode === "full" ? ` Assembleias: ${summary.assembliesSuccess}/${summary.assembliesTotal} consultas concluídas pelo portal antigo.` : ""}${summary.assembliesError ? ` ${summary.assembliesError} erro(s) de assembleia.` : ""}`
+        : `${summary.failures} etapa(s) terminaram com erro. Consulte o progresso e os logs do GitHub Actions.`;
 
     await recordAutomaticSuccess(job, summary, finishedAt);
     await updateJob(job.id, {

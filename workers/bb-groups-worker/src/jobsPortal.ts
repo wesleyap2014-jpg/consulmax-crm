@@ -113,7 +113,9 @@ export async function readJobsExport(page: Page) {
   const url = new URL(required("BB_ROBOT_PORTAL_URL"));
   if (url.protocol !== "https:" || url.hostname !== "jobs.consorcios.app")
     throw new Error("BB_ROBOT_PORTAL_URL deve apontar para o portal Jobs autorizado.");
-  await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 90000 });
+  if (new URL(page.url()).hostname !== url.hostname || new URL(page.url()).protocol !== "https:") throw new Error("Destino inesperado ao abrir login Jobs.");
+  await page.getByPlaceholder("CPF", { exact: true }).waitFor({ state: "visible", timeout: 60000 });
   await page.getByPlaceholder("CPF", { exact: true }).fill(required("BB_ROBOT_USERNAME"));
   await page.getByPlaceholder("Senha", { exact: true }).fill(required("BB_ROBOT_PASSWORD"));
   await page.getByRole("button", { name: /^entrar/i }).click();

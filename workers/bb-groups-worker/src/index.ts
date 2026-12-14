@@ -4,6 +4,7 @@ import { chromium, Page, Browser } from "playwright";
 import { createClient } from "@supabase/supabase-js";
 import { bbGroupIdentityKey } from "./groupIdentity.js";
 import { readJobsExport, type JobsRow } from "./jobsPortal.js";
+import { retryJobsSnapshot } from "./jobsRetry.js";
 import { compareAssemblyVersion, canReuseAssembly, latestAssemblyRow, groupNumberKey } from "./assemblyFreshness.js";
 import { AssemblySession, prepareAssemblyPage, assertAssemblySearchPage } from "./assemblySession.js";
 
@@ -996,14 +997,9 @@ async function downloadJobsSnapshot() {
 async function getJobsSnapshot() {
   // One validated export per runner (full or single segment job).
   if (!jobsSnapshot) {
-    jobsSnapshot = (async () => {
-      try { return await downloadJobsSnapshot(); }
-      catch (error) {
-        log("Jobs: primeira tentativa de exportação falhou; nova sessão", { error: String((error as Error).message).slice(0, 300) });
-        await new Promise(resolve => setTimeout(resolve, 2500));
-        return downloadJobsSnapshot();
-      }
-    })();
+    jobsSnapshot = retryJobsSnapshot(downloadJobsSnapshot, undefined, (attempt, waitMs) => {
+      log("BBC+: falha na exportação compartilhada; nova sessão", { attempt, waitMs });
+    });
   }
   return jobsSnapshot;
 }

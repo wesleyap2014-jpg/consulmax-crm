@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 type AnyRow = Record<string, any>;
-type StepStatus = "pending" | "running" | "done" | "error";
+type StepStatus = "pending" | "running" | "done" | "error" | "skipped";
 type SyncMode = "bb" | "bb_segment" | "bb_assemblies" | null;
 type SyncReadDetail = {
   segmento?: string;
@@ -507,7 +507,7 @@ export default function CentralRobos() {
     return () => window.clearInterval(interval);
   }, [activeMaggiJob?.id, activeMaggiJob?.status]);
   const finished = syncSteps.filter(
-    (s) => s.status === "done" || s.status === "error",
+    (s) => s.status === "done" || s.status === "error" || s.status === "skipped",
   ).length;
   const progress = syncSteps.length
     ? Math.round((finished / syncSteps.length) * 100)
@@ -610,6 +610,11 @@ export default function CentralRobos() {
                     style={{ width: `${progress}%`, background: C.ruby }}
                   />
                 </div>
+                {activeBBJob?.progress?.groupsSourceError && (
+                  <div role="alert" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                    {activeBBJob.progress.groupsSourceError} As assembleias continuam pelo portal antigo na sincronização completa.
+                  </div>
+                )}
                 <div className="grid gap-2 md:grid-cols-2">
                   {syncSteps.map((step) => (
                     <div
@@ -625,6 +630,9 @@ export default function CentralRobos() {
                       {step.status === "error" && (
                         <XCircle className="mt-0.5 h-4 w-4 text-red-600" />
                       )}
+                      {step.status === "skipped" && (
+                        <Clock3 className="mt-0.5 h-4 w-4 text-slate-500" />
+                      )}
                       {step.status === "pending" && (
                         <span className="mt-1 h-3 w-3 rounded-full border border-slate-300" />
                       )}
@@ -635,7 +643,7 @@ export default function CentralRobos() {
                         <div className="text-slate-500">
                           {step.status === "done"
                             ? `${step.found || 0} grupo(s) processado(s)`
-                            : step.message || "Aguardando"}
+                            : step.status === "skipped" ? "Não consultado · cadastro preservado" : step.message || "Aguardando"}
                         </div>
                         {step.status === "done" && detailText(step) && (
                           <div className="mt-1 text-[11px] leading-snug text-slate-500">

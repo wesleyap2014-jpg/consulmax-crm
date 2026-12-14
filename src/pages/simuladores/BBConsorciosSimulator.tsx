@@ -17,11 +17,13 @@ import {
   Home,
   Loader2,
   PackageCheck,
-  Save,
+  Search, ChevronsUpDown,
   ShieldCheck,
   Truck,
   UserRound,
 } from "lucide-react";
+
+import { Popover, PopoverButton, PopoverContent, PopoverClose } from "@/components/ui/popover";
 
 type SegmentoBB = "auto_ipca" | "auto_fipe" | "pesados" | "imoveis" | "outros_bens" | "motocicleta";
 type LanceKey = "livre" | "primeiro_fixo" | "segundo_fixo" | "limitado" | "fidelidade";
@@ -64,7 +66,7 @@ type BBGroup = AnyRow & {
   config?: BBConfig | AnyRow | string | null;
   is_active?: boolean | null;
 };
-type Lead = { id: string; nome: string; telefone: string | null; email: string | null; owner_id: string | null };
+type Lead = { id: string; nome: string; telefone: string | null; email: string | null };
 type LoggedUserProfile = { id: string; nome?: string | null; name?: string | null; phone?: string | null; telefone?: string | null; role?: string | null; user_role?: string | null };
 
 type BBResult = {
@@ -676,6 +678,181 @@ function GrupoTabela({ group, onSelectRange }: { group: BBGroup | null; onSelect
   return <Card className="rounded-[28px] border bg-white/78 shadow-sm backdrop-blur"><CardHeader><div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between"><CardTitle style={{ color: C.navy }}>Tabela do grupo selecionado</CardTitle><Button type="button" variant="secondary" className="rounded-2xl" onClick={() => saveStatusImage(group)}><Download className="mr-2 h-4 w-4" />Salvar imagem</Button></div></CardHeader><CardContent><div className="overflow-auto rounded-2xl border"><table className="w-full min-w-[920px] text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="p-3">Faixa</th><th className="p-3">Crédito</th><th className="p-3">Bem</th><th className="p-3">Prazo</th><th className="p-3">Vagas</th><th className="p-3">Taxa adm</th><th className="p-3">Fundo reserva</th><th className="p-3">Parcela portal</th></tr></thead><tbody>{rows.map((row) => <tr key={row.key} className="border-t cursor-pointer transition hover:bg-slate-50" title="Clique para usar esta faixa na simulação" onClick={() => onSelectRange?.(row.range)}><td className="p-3 font-semibold text-slate-700">{row.label}</td><td className="p-3">{brMoney(row.valor)}</td><td className="p-3">{row.bem}</td><td className="p-3">{row.prazo ? `${row.prazo} meses` : "—"}</td><td className="p-3">{row.vagas || "—"}</td><td className="p-3">{pctHuman(row.taxaAdmPct)}</td><td className="p-3">{pctHuman(row.fundoReservaPct)}</td><td className="p-3 font-semibold">{row.parcela ? brMoney(row.parcela) : "—"}</td></tr>)}</tbody></table></div><div className="mt-2 text-xs text-slate-500">Clique em uma faixa para preencher automaticamente crédito, prazo e lance mínimo quando o robô BB tiver lido esses dados no portal.</div></CardContent></Card>;
 }
 
+function normalizeText(s: string) {
+  return String(s || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+function SectionTitle({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
+  return (
+    <div className="flex items-start gap-3">
+      <div className="flex h-10 w-10 items-center justify-center rounded-2xl" style={{ background: "rgba(161,28,39,.10)", color: C.ruby }}>
+        <Icon className="h-5 w-5" />
+      </div>
+      <div>
+        <h2 className="text-lg font-black" style={{ color: C.navy }}>{title}</h2>
+        {subtitle && <p className="text-sm text-slate-500">{subtitle}</p>}
+      </div>
+    </div>
+  );
+}
+function LeadPicker({ leads, leadInfo, onLeadSelected }: {
+  leads: Lead[]; leadInfo: Lead | null; onLeadSelected: (lead: Lead) => void;
+}) {
+  const [searchError, setSearchError] = useState(false);
+  const [leadOpen, setLeadOpen] = useState(false);
+  const [leadQuery, setLeadQuery] = useState("");
+  const [remoteLeads, setRemoteLeads] = useState<Lead[]>([]);
+  const [searchingLead, setSearchingLead] = useState(false);
+
+  useEffect(() => {
+    if (!leadOpen) {
+      setLeadQuery("");
+      setRemoteLeads([]);
+      setSearchingLead(false);
+    }
+  }, [leadOpen]);
+
+  useEffect(() => {
+    setSearchError(false);
+    if (!leadOpen) return;
+
+    const qRaw = leadQuery.trim();
+    const qDigits = onlyDigits(qRaw);
+
+    if (qRaw.length < 2 && qDigits.length < 4) {
+      setRemoteLeads([]);
+      setSearchingLead(false);
+      return;
+    }
+
+    let stale = false;
+    const timer = window.setTimeout(async () => {
+      setSearchingLead(true);
+
+      const nameQuery = supabase
+        .from("leads")
+        .select("id, nome, telefone, email")
+        .ilike("nome", `%${qRaw}%`)
+        .limit(50)
+        .order("nome", { ascending: true });
+
+      const phoneQuery =
+        qDigits.length >= 4
+          ? supabase
+              .from("leads")
+              .select("id, nome, telefone, email")
+              .ilike("telefone", `%${qDigits}%`)
+              .limit(50)
+              .order("nome", { ascending: true })
+          : Promise.resolve({ data: [], error: null } as any);
+
+      const [nameRes, phoneRes] = await Promise.all([nameQuery, phoneQuery]);
+
+      if (stale) return;
+      if (nameRes.error || phoneRes.error) setSearchError(true);
+      const rows = [...(nameRes.data ?? []), ...(phoneRes.data ?? [])];
+      const unique = new Map<string, Lead>();
+
+      rows.forEach((x: any) => {
+        if (!x?.id) return;
+        unique.set(x.id, {
+          id: x.id,
+          nome: x.nome,
+          telefone: x.telefone, email: x.email,
+        });
+      });
+
+      setRemoteLeads(Array.from(unique.values()));
+      setSearchingLead(false);
+    }, 350);
+
+    return () => { stale = true; window.clearTimeout(timer); };
+  }, [leadOpen, leadQuery]);
+
+  const filteredLeads = useMemo(() => {
+    const qRaw = leadQuery.trim();
+    const q = normalizeText(qRaw);
+    const qDigits = onlyDigits(qRaw);
+
+    const local = leads
+      .filter((l) => {
+        if (!q && !qDigits) return true;
+        return normalizeText(l.nome || "").includes(q) || (!!qDigits && onlyDigits(l.telefone).includes(qDigits));
+      })
+      .slice(0, 60);
+
+    const source = qRaw.length >= 2 || qDigits.length >= 4 ? [...remoteLeads, ...local] : local;
+
+    const unique = new Map<string, Lead>();
+    source.forEach((l) => unique.set(l.id, l));
+
+    return Array.from(unique.values()).slice(0, 60);
+  }, [leads, remoteLeads, leadQuery]);
+
+  return (
+      <div className="min-w-0">
+        <Label>Selecionar lead</Label>
+        <Popover onOpenChange={setLeadOpen}>
+          <PopoverButton className="h-10 w-full justify-between">
+            {leadInfo?.nome || "Escolher lead"}
+            <ChevronsUpDown className="ml-2 h-4 w-4 opacity-50" />
+          </PopoverButton>
+          <PopoverContent className="z-50 w-[min(90vw,380px)] p-2">
+            <div className="mb-2 flex items-center gap-2">
+              <Search className="h-4 w-4 opacity-60" />
+              <Input
+                placeholder="Buscar lead por nome ou telefone..."
+                value={leadQuery}
+                onChange={(e) => setLeadQuery(e.target.value)}
+                className="h-8"
+              />
+            </div>
+
+            <div className="max-h-64 space-y-1 overflow-y-auto">
+              {searchError && <p role="alert">Busca indisponível. Exibindo apenas os leads locais.</p>}
+              {searchingLead && (
+                <div className="flex items-center justify-center gap-2 px-2 py-3 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Buscando no banco...
+                </div>
+              )}
+
+              {filteredLeads.length > 0 ? (
+                filteredLeads.map((l) => (
+                  <PopoverClose asChild key={l.id}>
+                    <button
+                      type="button"
+                      className="w-full rounded px-2 py-1.5 text-left hover:bg-muted"
+                      onClick={() => {
+                        onLeadSelected(l);
+                        setLeadQuery("");
+                        setRemoteLeads([]);
+                      }}
+                    >
+                      <div className="text-sm font-medium">{l.nome}</div>
+                      {(l.telefone || l.email) && <div className="text-xs text-muted-foreground">{l.telefone || l.email}</div>}
+                    </button>
+                  </PopoverClose>
+                ))
+              ) : (
+                !searchingLead && (
+                  <div className="px-2 py-6 text-center text-sm text-muted-foreground">
+                    {leadQuery.trim().length > 0
+                      ? "Nenhum lead encontrado"
+                      : "Digite ao menos 2 letras do nome ou 4 números do telefone"}
+                  </div>
+                )
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+        {leadInfo && <p className="mt-1 text-xs text-muted-foreground">{leadInfo.nome} • {leadInfo.telefone || "sem telefone"}</p>}
+      </div>
+  );
+}
+
 export default function BBConsorciosSimulator() {
   const creditoInputRef = useRef<HTMLInputElement | null>(null);
   const [loading, setLoading] = useState(true);
@@ -696,7 +873,9 @@ export default function BBConsorciosSimulator() {
   const [lanceEmbutidoPct, setLanceEmbutidoPct] = useState("25,0000");
   const [copied, setCopied] = useState(false);
   const [salvando, setSalvando] = useState(false);
-  const [simCode, setSimCode] = useState<number | null>(null);
+  const savingRef = useRef(false);
+  const [saved, setSaved] = useState<{key: string; code: number; result: BBResult} | null>(null);
+  const [failure, setFailure] = useState<{key: string; message: string} | null>(null);
   const [radarApplied, setRadarApplied] = useState(false);
 
   async function load() {
@@ -709,7 +888,7 @@ export default function BBConsorciosSimulator() {
       setUserProfile((me as LoggedUserProfile) || null);
     }
     const [leadsReq, adminReq, groupsReq] = await Promise.all([
-      supabase.from("leads").select("id,nome,telefone,email,owner_id").order("created_at", { ascending: false }).limit(500),
+      supabase.from("leads").select("id,nome,telefone,email").order("created_at", { ascending: false }).limit(500),
       supabase.from("sim_admins").select("id,name").or("name.ilike.%BB%,name.ilike.%Banco do Brasil%").limit(1),
       supabase.from("sim_bb_groups").select("*").order("segmento", { ascending: true }).order("grupo", { ascending: true }),
     ]);
@@ -775,7 +954,7 @@ export default function BBConsorciosSimulator() {
     const livre = selectedConfig.lanceOptions.find((l) => l.key === "livre");
     const medianaPct = groupMedianLancePercent(selectedGroup);
     setLanceLivrePct(formatPercentInput(medianaPct ? medianaPct / 100 : livre?.pct || 0));
-    setSimCode(null);
+
   }, [selectedGroup?.id]);
 
   function selecionarFaixa(range: CreditRange) {
@@ -784,7 +963,7 @@ export default function BBConsorciosSimulator() {
     setCreditoInput(formatMoneyInput(credito));
     if (range.prazo) setPrazoInput(String(range.prazo));
     if (range.minContemplacaoPct) setLanceLivrePct(formatPercentInput(range.minContemplacaoPct));
-    setSimCode(null);
+
     requestAnimationFrame(() => {
       creditoInputRef.current?.focus();
       creditoInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -794,15 +973,17 @@ export default function BBConsorciosSimulator() {
   const credito = parseMoney(creditoInput);
   const prazo = numberFrom(prazoInput);
   const parcelaContemplacao = numberFrom(parcelaContemplacaoInput);
-  const calculation = calcBB({ group: selectedGroup, credito, prazo, parcelaContemplacao, lanceKey, lanceLivrePct: parsePercent(lanceLivrePct), usarEmbutido: grupoPermiteEmbutido && usarEmbutido, lanceEmbutidoPct: parsePercent(lanceEmbutidoPct) });
-  const result = calculation.result;
-
+  const key = JSON.stringify([leadId, segmento, groupId, credito, prazo, parcelaContemplacao,
+    lanceKey, lanceLivrePct, usarEmbutido, lanceEmbutidoPct]);
+  const result = saved?.key === key ? saved.result : null;
+  const simCode = result ? saved?.code : null;
+  useEffect(() => { setSaved(null); setFailure(null); setCopied(false); }, [key]);
   const resumoTexto = useMemo(() => {
     if (!result || !selectedGroup) return "";
     const wa = buildWhatsappLink(userProfile);
     const cliente = selectedLead ? `👤 Cliente: ${selectedLead.nome}\n\n` : "";
     const embutido = result.lanceEmbutidoValor > 0 ? `💼 Lance embutido: ${brMoney(result.lanceEmbutidoValor)}\n` : "";
-    return `${cliente}🎯 *Simulação BB Consórcios ${getSegmentoLabel(selectedGroup.segmento)} - Grupo ${selectedGroup.grupo}*
+    return `${cliente}📋 Proposta nº ${simCode}\n🎯 *Simulação BB Consórcios ${getSegmentoLabel(selectedGroup.segmento)} - Grupo ${selectedGroup.grupo}*
 
 💰 Crédito contratado: ${brMoney(result.credito)}
 📄 Prazo contratado: ${result.prazo} meses
@@ -816,7 +997,7 @@ ${embutido}✅ Crédito líquido liberado: ${brMoney(result.creditoLiquido)}
 
 Me chama aqui e eu te mostro o melhor caminho 👇
 ${wa}`;
-  }, [result, selectedGroup, selectedLead, userProfile]);
+  }, [simCode, result, selectedGroup, selectedLead, userProfile]);
 
   async function copyResumo() {
     if (!resumoTexto) return;
@@ -825,81 +1006,186 @@ ${wa}`;
     setTimeout(() => setCopied(false), 1800);
   }
 
-  async function salvarSimulacao() {
-    if (!selectedGroup || !result) return;
+  async function calcularESalvar() {
+    if (savingRef.current || !selectedLead || !selectedGroup || !bbAdminId || result || credito <= 0) return;
+    savingRef.current = true;
     setSalvando(true);
-    const payload: any = {
-      table_id: null,
-      sim_bb_group_id: selectedGroup.id,
-      lead_id: leadId || null,
-      lead_nome: selectedLead?.nome || null,
-      lead_telefone: selectedLead?.telefone || null,
-      grupo: selectedGroup.grupo || null,
-      segmento: getSegmentoLabel(selectedGroup.segmento),
-      nome_tabela: selectedGroup.nome_grupo || `Grupo ${selectedGroup.grupo}`,
-      credito: result.credito,
-      prazo_venda: result.prazo,
-      forma_contratacao: "Parcela Cheia",
-      seguro_prestamista: result.seguroPct > 0,
-      lance_modelo: "percentual",
-      lance_base: "credito",
-      ofert_base: "credito",
-      embut_base: "credito",
-      modelo_lance: result.lanceNome,
-      lance_ofertado_pct: result.lancePct,
-      lance_embutido_pct: result.lanceEmbutidoValor > 0 ? parsePercent(lanceEmbutidoPct) : 0,
-      parcela_contemplacao: result.parcelaContemplacao,
-      valor_categoria: result.valorCategoria,
-      parcela_termo: result.parcelaBase,
-      parcela_ate_1_ou_2: result.parcelaAntes,
-      parcela_demais: result.parcelaAntes,
-      lance_ofertado_valor: result.lanceOfertadoValor,
-      lance_embutido_valor: result.lanceEmbutidoValor,
-      lance_proprio_valor: result.lanceProprioValor,
-      lance_percebido_pct: result.lancePct,
-      novo_credito: result.creditoLiquido,
-      nova_parcela_sem_limite: result.parcelaApos,
-      parcela_limitante: result.parcelaApos,
-      parcela_escolhida: result.parcelaApos,
-      saldo_devedor_final: result.saldoAposLance,
-      novo_prazo: result.prazoRestanteAposContemplacao,
-      adm_tax_pct: result.taxaAdm,
-      fr_tax_pct: result.fundoReserva,
-      lance_ofertado_parcelas: 0,
-      lance_embutido_parcelas: 0,
-      antecip_parcelas: 0,
-    };
-    if (bbAdminId) payload.admin_id = bbAdminId;
-    const { data, error } = await supabase.from("sim_simulations").insert(payload).select("code").single();
-    setSalvando(false);
-    if (error) return alert("Erro ao salvar simulação: " + error.message);
-    setSimCode((data as any)?.code ?? null);
+    setFailure(null);
+    try {
+      const calculation = calcBB({ group: selectedGroup, credito, prazo, parcelaContemplacao, lanceKey, lanceLivrePct: parsePercent(lanceLivrePct), usarEmbutido: grupoPermiteEmbutido && usarEmbutido, lanceEmbutidoPct: parsePercent(lanceEmbutidoPct) });
+      const result = calculation.result;
+      if (!result) throw new Error(calculation.error);
+      const payload: any = {
+        admin_id: bbAdminId,
+        table_id: null,
+        sim_bb_group_id: selectedGroup.id,
+        lead_id: selectedLead.id,
+        lead_nome: selectedLead?.nome || null,
+        lead_telefone: selectedLead?.telefone || null,
+        grupo: selectedGroup.grupo || null,
+        segmento: getSegmentoLabel(selectedGroup.segmento),
+        nome_tabela: selectedGroup.nome_grupo || `Grupo ${selectedGroup.grupo}`,
+        credito: result.credito,
+        prazo_venda: result.prazo,
+        forma_contratacao: "Parcela Cheia",
+        seguro_prestamista: result.seguroPct > 0,
+        lance_modelo: "percentual",
+        lance_base: "credito",
+        ofert_base: "credito",
+        embut_base: "credito",
+        modelo_lance: result.lanceNome,
+        lance_ofertado_pct: result.lancePct,
+        lance_embutido_pct: result.lanceEmbutidoValor > 0 ? parsePercent(lanceEmbutidoPct) : 0,
+        parcela_contemplacao: result.parcelaContemplacao,
+        valor_categoria: result.valorCategoria,
+        parcela_termo: result.parcelaBase,
+        parcela_ate_1_ou_2: result.parcelaAntes,
+        parcela_demais: result.parcelaAntes,
+        lance_ofertado_valor: result.lanceOfertadoValor,
+        lance_embutido_valor: result.lanceEmbutidoValor,
+        lance_proprio_valor: result.lanceProprioValor,
+        lance_percebido_pct: result.lancePct,
+        novo_credito: result.creditoLiquido,
+        nova_parcela_sem_limite: result.parcelaApos,
+        parcela_limitante: result.parcelaApos,
+        parcela_escolhida: result.parcelaApos,
+        saldo_devedor_final: result.saldoAposLance,
+        novo_prazo: result.prazoRestanteAposContemplacao,
+        adm_tax_pct: result.taxaAdm,
+        fr_tax_pct: result.fundoReserva,
+        lance_ofertado_parcelas: 0,
+        lance_embutido_parcelas: 0,
+        antecip_parcelas: 0,
+      };
+      const { data, error } = await supabase.from("sim_simulations").insert(payload).select("id,code").single();
+      if (error) throw error;
+      const code = Number(data?.code);
+      if (!data?.id || !Number.isSafeInteger(code) || code < 1) {
+        throw new Error("O CRM não confirmou o número. Consulte Propostas antes de tentar novamente.");
+      }
+      setSaved({ key, code, result });
+    } catch (err: any) {
+      setFailure({ key, message: err?.message || "Não foi possível confirmar a gravação no CRM." });
+    } finally {
+      savingRef.current = false;
+      setSalvando(false);
+    }
   }
 
+  const card = "rounded-[24px] border bg-white/80 shadow-sm backdrop-blur";
   if (loading) return <div className="p-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="h-5 w-5 animate-spin" /> Carregando simulador BB Consórcios...</div>;
+  return (
+    <div className="space-y-6 p-4 md:p-6">
+      <section
+        className="relative overflow-hidden rounded-[24px] border p-4 shadow-sm md:p-5"
+        style={{
+          background: "linear-gradient(135deg, rgba(30,41,63,.98), rgba(161,28,39,.94))",
+          borderColor: "rgba(255,255,255,.22)",
+        }}
+      >
+        <div className="absolute -right-16 -top-16 h-52 w-52 rounded-full blur-3xl" style={{ background: "rgba(181,165,115,.28)" }} />
 
-  return <div className="p-4 md:p-6 space-y-6">
-    <section className="relative overflow-hidden rounded-[28px] border p-6 md:p-8 shadow-sm" style={{ background: `linear-gradient(135deg, ${C.navy}, ${C.ruby})`, borderColor: "rgba(255,255,255,.22)" }}>
-      <div className="relative z-[1] flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
-        <div className="max-w-3xl text-white"><div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium"><Calculator className="h-3.5 w-3.5" /> Simulador BB Consórcios</div><h1 className="text-2xl md:text-4xl font-black tracking-tight">Configure a estratégia de crédito e lance</h1><p className="mt-3 text-sm md:text-base text-white/82">Simulação por grupo/tabela, com dados importados automaticamente pelo robô BB.</p></div>
-      </div>
-    </section>
+        <div className="relative z-[1] flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div className="max-w-3xl text-white">
+            <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-medium backdrop-blur">
+              <Calculator className="h-3.5 w-3.5" /> Simulador BB Consórcios
+            </div>
+            <h1 className="text-xl font-black tracking-tight md:text-2xl">Simulação de consórcio BB</h1>
+            <p className="mt-1 text-sm text-white/85">
+              Preencha as condições, clique em Calcular e gere automaticamente uma simulação numerada.
+            </p>
+          </div>
 
+        </div>
+      </section>
     {tableMissing && <Card className="rounded-[28px] border border-amber-200 bg-amber-50/80 shadow-sm"><CardContent className="p-5 text-sm text-amber-800"><AlertTriangle className="mr-2 inline h-5 w-5" /> Tabela sim_bb_groups ainda não existe.</CardContent></Card>}
-
-    <div className="grid gap-4 xl:grid-cols-[1.05fr_.95fr]">
-      <div className="space-y-4">
-        <Card className="rounded-[28px] border bg-white/78 shadow-sm"><CardHeader><CardTitle className="flex items-center gap-2" style={{ color: C.navy }}><UserRound className="h-5 w-5" /> Cliente e segmento</CardTitle></CardHeader><CardContent className="grid gap-4 md:grid-cols-2"><div className="md:col-span-2"><Label>Selecionar lead</Label><select className="h-10 w-full rounded-md border px-3" value={leadId} onChange={(e) => setLeadId(e.target.value)}><option value="">Sem lead vinculado</option>{leads.map((lead) => <option key={lead.id} value={lead.id}>{lead.nome} {lead.telefone ? `• ${lead.telefone}` : lead.email ? `• ${lead.email}` : ""}</option>)}</select></div><div className="md:col-span-2 grid gap-3 md:grid-cols-3 lg:grid-cols-6">{segmentos.map((s) => { const Icon = s.icon; const active = normalizeSegmento(segmento) === s.key; return <button key={s.key} type="button" onClick={() => setSegmento(s.key)} className="rounded-[22px] border p-4 text-left transition hover:-translate-y-0.5 hover:shadow-md" style={{ borderColor: active ? C.ruby : "rgba(30,41,63,.12)", background: active ? "rgba(161,28,39,.08)" : "white" }}><Icon className="mb-2 h-5 w-5" style={{ color: active ? C.ruby : C.navy }} /><div className="text-sm font-black" style={{ color: C.navy }}>{s.label}</div></button>; })}</div></CardContent></Card>
-
-        <Card className="rounded-[28px] border bg-white/78 shadow-sm"><CardHeader><CardTitle className="flex items-center gap-2" style={{ color: C.navy }}><Building2 className="h-5 w-5" /> Tabela e plano</CardTitle></CardHeader><CardContent className="grid gap-4 md:grid-cols-2"><div className="md:col-span-2"><Label>Grupo/Tabela BB</Label><select className="h-10 w-full rounded-md border px-3" value={groupId} onChange={(e) => setGroupId(e.target.value)}>{!segmentGroups.length && <option value="">Nenhum grupo cadastrado para este segmento</option>}{segmentGroups.map((g) => { const cfg = normalizeConfig(g); const min = cfg.creditRanges.length ? Math.min(...cfg.creditRanges.map((r) => r.valor)) : 0; const max = cfg.creditRanges.length ? Math.max(...cfg.creditRanges.map((r) => r.valor)) : 0; return <option key={g.id} value={g.id}>{g.nome_grupo || g.grupo} • {brMoney(min)} a {brMoney(max)}</option>; })}</select>{selectedGroup && <div className="mt-2 rounded-2xl border bg-slate-50 px-3 py-2 text-sm text-slate-700"><strong>Próxima assembleia:</strong> {brDate(groupNextAssembly(selectedGroup))} <span className="mx-2 text-slate-300">•</span> <strong>Mediana lance:</strong> {pctTextFromPercent(groupMedianLancePercent(selectedGroup), 1)}</div>}</div><div><Label>Crédito desejado</Label><Input ref={creditoInputRef} value={creditoInput} onChange={(e) => { setCreditoInput(formatMoneyInput(parseMoney(e.target.value))); setSimCode(null); }} /></div><div><Label>Prazo</Label><select className="h-10 w-full rounded-md border px-3" value={prazoInput} onChange={(e) => setPrazoInput(e.target.value)}>{availablePrazos.map((p) => <option key={p.id} value={p.prazo}>{p.prazo} meses • Adm {pctHuman(p.taxaAdmPct)} • FR {pctHuman(p.fundoReservaPct)}</option>)}</select></div><div><Label>Contemplação estimada na parcela</Label><Input value={parcelaContemplacaoInput} onChange={(e) => setParcelaContemplacaoInput(e.target.value)} /></div><div><Label>Estratégia de lance</Label><select className="h-10 w-full rounded-md border px-3" value={lanceKey} onChange={(e) => setLanceKey(e.target.value as LanceKey)}>{availableLances.map((l) => <option key={l.key} value={l.key}>{l.nomeComercial}{l.key !== "livre" ? ` • ${pctHuman(l.pct)}` : ""}</option>)}</select></div>{lanceKey === "livre" && <div><Label>Lance Livre Sugerido</Label><Input value={lanceLivrePct} onChange={(e) => setLanceLivrePct(e.target.value)} /></div>}<div className="rounded-2xl border bg-slate-50/70 p-3"><label className="flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={grupoPermiteEmbutido && usarEmbutido} disabled={!grupoPermiteEmbutido} onChange={(e) => setUsarEmbutido(e.target.checked)} />Usar lance embutido</label><div className="mt-1 text-xs text-slate-500">Máximo do grupo: {pctHuman(selectedConfig.maxLanceEmbutidoPct)}</div></div>{grupoPermiteEmbutido && usarEmbutido && <div><Label>Percentual do lance embutido</Label><Input value={lanceEmbutidoPct} onChange={(e) => setLanceEmbutidoPct(e.target.value)} /></div>}</CardContent></Card>
-      </div>
-
-      <div className="space-y-4">
-        {calculation.error && <Card className="rounded-[28px] border border-red-200 bg-red-50/80 shadow-sm"><CardContent className="flex items-center gap-2 p-4 text-sm font-semibold text-red-700"><AlertTriangle className="h-5 w-5" /> {calculation.error}</CardContent></Card>}
-        {result && <><div className="grid gap-3 md:grid-cols-2"><Metric label="Crédito contratado" value={brMoney(result.credito)} hint={`Líquido: ${brMoney(result.creditoLiquido)}`} /><Metric label="Parcela antes" value={brMoney(result.parcelaAntes)} hint={`Categoria: ${brMoney(result.valorCategoria)} ÷ ${result.prazo}`} /><Metric label="Lance ofertado" value={brMoney(result.lanceOfertadoValor)} hint={`${result.lanceNome} • ${pctHuman(result.lancePct)}`} /><Metric label="Lance próprio" value={brMoney(result.lanceProprioValor)} hint={`Embutido: ${brMoney(result.lanceEmbutidoValor)}`} /><Metric label="Parcela pós" value={brMoney(result.parcelaApos)} hint={`${result.prazoRestanteAposContemplacao} restantes`} /><Metric label="Investimento até contemplação" value={brMoney(result.investimentoAteContemplacao)} hint={`Até parcela ${result.parcelaContemplacao}`} /></div><Card className="rounded-[28px] border bg-white/78 shadow-sm"><CardHeader><CardTitle className="flex items-center gap-2" style={{ color: C.navy }}><CheckCircle2 className="h-5 w-5" /> Resumo para WhatsApp</CardTitle></CardHeader><CardContent className="space-y-3"><textarea className="min-h-[260px] w-full rounded-2xl border bg-slate-50 p-3 text-sm" readOnly value={resumoTexto} /><div className="flex flex-wrap items-center gap-2"><Button onClick={copyResumo} className="rounded-2xl"><Copy className="mr-2 h-4 w-4" />{copied ? "Copiado!" : "Copiar resumo"}</Button><Button onClick={salvarSimulacao} disabled={salvando} className="rounded-2xl" variant="secondary">{salvando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}Salvar simulação</Button>{simCode && <span className="rounded-full border bg-white px-3 py-2 text-xs font-bold" style={{ color: C.ruby }}>Simulação Nº {simCode}</span>}</div></CardContent></Card></>}
-      </div>
+      <fieldset className="min-w-0 space-y-4" disabled={salvando}>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,.95fr)]">
+          <div className="min-w-0 space-y-4">
+            <Card className={card}>
+              <CardHeader><SectionTitle icon={UserRound} title="Lead e grupo" subtitle="Selecione o cliente para liberar a simulação." /></CardHeader>
+              <CardContent>
+                <LeadPicker leads={leads} leadInfo={selectedLead} onLeadSelected={(lead) => {
+                  setLeads(prev => [lead, ...prev.filter(item => item.id !== lead.id)]);
+                  setLeadId(lead.id);
+                }} />
+              </CardContent>
+            </Card>
+            {selectedLead && <>
+              <Card className={card}>
+                <CardHeader><SectionTitle icon={Building2} title="Plano e tabela" subtitle="Grupos e faixas de crédito importados pelo robô BB." /></CardHeader>
+                <CardContent className="grid gap-4 md:grid-cols-2">
+                  <div className="md:col-span-2">
+                    <Label>Segmento</Label>
+                    <select className="h-10 w-full rounded-md border px-3" value={segmento} onChange={e => setSegmento(e.target.value as SegmentoBB)}>
+                      {segmentos.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="md:col-span-2"><Label>Grupo/Tabela BB</Label><select className="h-10 min-w-0 w-full max-w-full rounded-md border px-3" value={groupId} onChange={(e) => setGroupId(e.target.value)}>{!segmentGroups.length && <option value="">Nenhum grupo cadastrado para este segmento</option>}{segmentGroups.map((g) => { const cfg = normalizeConfig(g); const min = cfg.creditRanges.length ? Math.min(...cfg.creditRanges.map((r) => r.valor)) : 0; const max = cfg.creditRanges.length ? Math.max(...cfg.creditRanges.map((r) => r.valor)) : 0; return <option key={g.id} value={g.id}>{g.nome_grupo || g.grupo} • {brMoney(min)} a {brMoney(max)}</option>; })}</select>{selectedGroup && <div className="mt-2 rounded-2xl border bg-slate-50 px-3 py-2 text-sm text-slate-700"><strong>Próxima assembleia:</strong> {brDate(groupNextAssembly(selectedGroup))} <span className="mx-2 text-slate-300">•</span> <strong>Mediana lance:</strong> {pctTextFromPercent(groupMedianLancePercent(selectedGroup), 1)}</div>}</div>
+              <div><Label>Crédito desejado</Label><Input ref={creditoInputRef} value={creditoInput} onChange={(e) => { setCreditoInput(formatMoneyInput(parseMoney(e.target.value))); }} /></div>
+              <div><Label>Prazo</Label><select className="h-10 min-w-0 w-full max-w-full rounded-md border px-3" value={prazoInput} onChange={(e) => setPrazoInput(e.target.value)}>{availablePrazos.map((p) => <option key={p.id} value={p.prazo}>{p.prazo} meses • Adm {pctHuman(p.taxaAdmPct)} • FR {pctHuman(p.fundoReservaPct)}</option>)}</select></div>
+              </CardContent>
+          </Card>
+          <Card className={card}>
+            <CardHeader><SectionTitle icon={Calculator} title="Contemplação e lance" subtitle="Confira os limites do grupo antes de calcular." /></CardHeader>
+            <CardContent className="grid gap-4 md:grid-cols-2">
+              <div><Label>Contemplação estimada na parcela</Label><Input value={parcelaContemplacaoInput} onChange={(e) => setParcelaContemplacaoInput(e.target.value)} /></div>
+              <div><Label>Estratégia de lance</Label><select className="h-10 min-w-0 w-full max-w-full rounded-md border px-3" value={lanceKey} onChange={(e) => setLanceKey(e.target.value as LanceKey)}>{availableLances.map((l) => <option key={l.key} value={l.key}>{l.nomeComercial}{l.key !== "livre" ? ` • ${pctHuman(l.pct)}` : ""}</option>)}</select></div>{lanceKey === "livre" && <div><Label>Lance Livre Sugerido</Label><Input value={lanceLivrePct} onChange={(e) => setLanceLivrePct(e.target.value)} /></div>}<div className="rounded-2xl border bg-slate-50/70 p-3"><label className="flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={grupoPermiteEmbutido && usarEmbutido} disabled={!grupoPermiteEmbutido} onChange={(e) => setUsarEmbutido(e.target.checked)} />Usar lance embutido</label><div className="mt-1 text-xs text-slate-500">Máximo do grupo: {pctHuman(selectedConfig.maxLanceEmbutidoPct)}</div></div>{grupoPermiteEmbutido && usarEmbutido && <div><Label>Percentual do lance embutido</Label><Input value={lanceEmbutidoPct} onChange={(e) => setLanceEmbutidoPct(e.target.value)} /></div>}
+                </CardContent>
+              </Card>
+              {!bbAdminId && <p role="alert">Administradora BB não encontrada. Confira o cadastro antes de calcular.</p>}
+              {failure?.key === key && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{failure.message}</p>}
+              <Button type="button" className="h-12 w-full rounded-2xl bg-[#A11C27] font-bold text-white hover:bg-[#881821]"
+                onClick={calcularESalvar} disabled={salvando || !!result || !selectedGroup || !bbAdminId || !(credito > 0)}>
+                {salvando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Calculator className="mr-2 h-4 w-4" />}
+                {salvando ? "Calculando e salvando..." : result ? "Proposta nº " + simCode + " salva" : "Calcular"}
+              </Button>
+            </>}
+          </div>
+          <div className="min-w-0 space-y-4" aria-live="polite">
+            <Card className={card}>
+              <CardHeader><SectionTitle icon={ShieldCheck} title="Resultado da simulação"
+                subtitle={result ? "Proposta nº " + simCode + " • " + selectedLead?.nome : "A proposta será salva automaticamente ao calcular."} /></CardHeader>
+              <CardContent>
+                {!result ? <div className="rounded-2xl border border-dashed bg-slate-50 p-5 text-sm text-slate-600">
+                  {!selectedLead ? "Escolha um lead para começar." : salvando ? "Salvando no CRM..." : !credito ? "Informe o crédito ou escolha uma faixa na tabela do grupo." : "Clique em Calcular para gerar a proposta numerada."}
+                </div> : <div className="grid gap-3 md:grid-cols-2">
+                <Metric label="Crédito contratado" value={brMoney(result.credito)} hint={`Líquido: ${brMoney(result.creditoLiquido)}`} />
+                <Metric label="Parcela antes" value={brMoney(result.parcelaAntes)} hint={`Categoria: ${brMoney(result.valorCategoria)} ÷ ${result.prazo}`} />
+                <Metric label="Lance ofertado" value={brMoney(result.lanceOfertadoValor)} hint={`${result.lanceNome} • ${pctHuman(result.lancePct)}`} />
+                <Metric label="Lance próprio" value={brMoney(result.lanceProprioValor)} hint={`Embutido: ${brMoney(result.lanceEmbutidoValor)}`} />
+                <Metric label="Parcela pós" value={brMoney(result.parcelaApos)} hint={`${result.prazoRestanteAposContemplacao} restantes`} />
+                <Metric label="Investimento até contemplação" value={brMoney(result.investimentoAteContemplacao)} hint={`Até parcela ${result.parcelaContemplacao}`} /></div>}
+              </CardContent>
+            </Card>
+            {result && <>
+              <Card className={card}>
+                <CardHeader><CardTitle className="text-base">Memória de cálculo</CardTitle></CardHeader>
+                <CardContent>
+                  <dl className="divide-y text-sm">
+                    {[
+                      ["Prazo contratado", result.prazo + " meses"],
+                      ["Taxa de administração", pctHuman(result.taxaAdm)],
+                      ["Fundo de reserva", pctHuman(result.fundoReserva)],
+                      ["Seguro mensal", brMoney(result.seguroMensal)],
+                      ["Lance embutido", brMoney(result.lanceEmbutidoValor)],
+                      ["Saldo após o lance", brMoney(result.saldoAposLance)],
+                      ["Crédito líquido", brMoney(result.creditoLiquido)],
+                    ].map(([label, value]) => <div className="flex justify-between gap-2 py-2" key={label}><dt>{label}</dt><dd className="font-semibold">{value}</dd></div>)}
+                  </dl>
+                </CardContent>
+              </Card>
+              <Card className={card}>
+                <CardHeader><SectionTitle icon={CheckCircle2} title="Resumo para WhatsApp" /></CardHeader>
+                <CardContent className="space-y-3"><textarea className="min-h-[260px] w-full rounded-2xl border bg-slate-50 p-3 text-sm" readOnly value={resumoTexto} /><div className="flex flex-wrap items-center gap-2"><Button onClick={copyResumo} className="rounded-2xl"><Copy className="mr-2 h-4 w-4" />{copied ? "Copiado!" : "Copiar resumo"}</Button></div></CardContent>
+              </Card>
+            </>}
+          </div>
+        </div>
+        {selectedLead && <div className={salvando ? "pointer-events-none" : ""}>
+          <GrupoTabela group={selectedGroup} onSelectRange={salvando ? undefined : selecionarFaixa} />
+        </div>}
+      </fieldset>
     </div>
-
-    <GrupoTabela group={selectedGroup} onSelectRange={(range) => { setCreditoInput(formatMoneyInput(range.valor)); if (range.prazo) setPrazoInput(String(range.prazo)); if (range.minContemplacaoPct) setLanceLivrePct(formatPercentInput(range.minContemplacaoPct)); setSimCode(null); selecionarFaixa(range); }} />
-  </div>;
+  );
 }

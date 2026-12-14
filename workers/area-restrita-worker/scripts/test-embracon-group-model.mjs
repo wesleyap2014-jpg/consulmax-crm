@@ -14,3 +14,15 @@ const dup=consolidate([{...rows[0],segmento:"imoveis"},{...rows[0],segmento:"imo
 assert.equal(dup.length,1);assert.deepEqual(dup[0].segmentos,["imoveis","imovel_estendido"]);assert.equal(dup[0].bolsao,false);assert.equal(dup[0].ofertas.length,2);
 assert.equal(SEGMENTS.length,6);
 console.log("Convert+: seis tabelas, campos, Bolsão, consolidação e proteção de leitura aprovados.");
+
+import {creditNumber,pickCreditPlan,parseGroupDetails} from "../src/embracon-group-model.mjs";
+assert.equal(SEGMENTS.reduce((sum,s)=>sum+s.credits.length,0),13);
+assert.deepEqual(SEGMENTS.find(s=>s.segment==="imoveis").credits,[100000,200000,600000,1200000]);
+assert.deepEqual(SEGMENTS.find(s=>s.segment==="imoveis").optionalCredits,[100000]);
+assert.equal(SEGMENTS.find(s=>s.segment==="automoveis").term,60);
+const plans=[{term:80,credit:"R$ 45.000,00"},{term:60,credit:"R$ 45.000,00"},{term:60,credit:"R$ 90.000,00"}];
+assert.equal(pickCreditPlan(plans,60,45000),plans[1]);assert.equal(pickCreditPlan(plans,60,90000),plans[2]);
+assert.equal(pickCreditPlan(plans,60,46000),null);assert.equal(pickCreditPlan(plans,60,null),plans[1]);assert.equal(creditNumber("R$ 1.200.000,00"),1200000);
+const partial=parseGroupDetails("(Com vaga) Grupo - 007024 Prazo máximo de venda 36 (Sem vaga) Grupo - 010000 "+details,"imoveis","x");
+assert.equal(partial.identified.length,2);assert.equal(partial.rows.length,1);assert.equal(partial.identified[0].grupo,"007024");assert.deepEqual(partial.errors[0].missing,["embutido_max","lances_fixos"]);assert.equal(partial.rows[0].bolsao,true);
+console.log("Convert+: 13 créditos-alvo, prazo único, seleção exata e leitura parcial aprovados.");

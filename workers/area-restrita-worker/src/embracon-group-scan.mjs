@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { SEGMENTS,norm,parseGroupText,consolidate } from "./embracon-group-model.mjs";
+import { SEGMENTS,norm,creditNumber,pickCreditPlan,parseGroupDetails,consolidate } from "./embracon-group-model.mjs";
 import { isConvertPortal } from "./embracon-portal-state.mjs";
 const SIM="https://www.convertmais.com.br/AdminConvertMais/ConvertMaisWeb/simulacao/";
 const clean=s=>String(s??"").replace(/\s+/g," ").trim();
@@ -81,32 +81,144 @@ async function settle(page){
   await page.waitForLoadState("domcontentloaded").catch(()=>null);
   await page.waitForTimeout(900);
 }
-async function openSearch(page,cfg){
+// Scope slider/credit interaction to the corresponding simulation panel.
+const SLIDERS='input[type="range"],[role="slider"],.noUi-handle,.ui-slider-handle,.slider-handle,.irs-handle';
+async function panel(page,label,selector){
+  const header=await visible(page.getByText(exact(label)));
+  if(!header) throw Error("Controle ausente: "+label);
+  async function locate(){
+    const ancestors=header.locator("xpath=ancestor::*");
+    for(let i=await ancestors.count()-1;i>=0;i--){
+      const a=ancestors.nth(i);
+      if(await a.locator(selector).count()&&!(await a.getByText(exact("Encontrar Grupo")).count())) return a;
+    }
+    return null;
+  }
+  let p=await locate();
+  if(!p||!await visible(p.locator(selector))){
+    await header.click({timeout:5000});await settle(page);p=await locate();
+  }
+  if(!p||!await visible(p.locator(selector))) throw Error("Controle ausente: "+label+" (painel)");
+  return p;
+}
+async function selectSingleTerm(page,term){
+  // The actual portal opens the Prazo accordion with the term ticks.
+  const allLabel=page.getByText(exact("Todos os prazos"));
+  if(!await visible(allLabel)){await clickText(page,"Prazo");await settle(page);}
+  const p=await panel(page,"Prazo",SLIDERS+',input[type="checkbox"]');
+  const check=await visible(p.getByRole("checkbox",{name:exact("Todos os prazos")}).or(p.locator('input[type="checkbox"]')));
+  if(check&&await check.isChecked().catch(()=>false)) await check.uncheck({timeout:5000});
+  // NEVER enable Todos os prazos. If custom UI exposes its state, fail closed.
+  const custom=await visible(p.getByText(exact("Todos os prazos")));
+  if(custom&&await custom.getAttribute("aria-checked")==="true") await custom.click({timeout:5000});
+  const ticks=await p.getByText(exact(String(term))).all();
+  const tick=await visible(p.getByText(exact(String(term))));
+  const slider=await visible(p.locator(SLIDERS));
+  // A current selection is shown as "<n> meses"; don't move a correctly selected slider.
+  const selected=async()=>await visible(p.getByText(exact(term+" meses")))!==null;
+  if(!await selected()){
+    if(slider){
+      const before=await slider.getAttribute("aria-valuenow").catch(()=>null);
+      // Native/selectable sliders may use term values or an index. Use visible tick positions instead of guessing.
+      if(tick){
+        await tick.scrollIntoViewIfNeeded();
+        const tb=await tick.boundingBox(),sb=await slider.boundingBox();
+        if(tb&&sb){
+          const x=tb.x+tb.width/2,y=sb.y+sb.height/2;
+          await page.mouse.click(x,y);
+        }
+      }
+      if(!await selected() && tick) await tick.click({timeout:5000}).catch(()=>null);
+      if(!await selected() && before!==null){
+        // Keyboard adjustment bounded to the observed set of term marks.
+        for(let i=0;i<20;i++){
+          if(await selected()) break;
+          const value=Number(await slider.getAttribute("aria-valuenow"));
+          if(value===term) break;
+          if(!Number.isFinite(value)||value<15) break;
+          await slider.press(value>term?"ArrowLeft":"ArrowRight").catch(()=>null);
+        }
+      }
+    }else if(ticks.length) await ticks[0].click({timeout:5000});
+  }
+  await settle(page);
+  if(!await selected() && Number(await slider?.getAttribute("aria-valuenow").catch(()=>null))!==term){
+    // Exact plan term must still be verified after search; no plan of another term may be opened.
+    if(!tick) throw Error("Prazo solicitado indisponível: "+term);
+  }
+  if(check&&await check.isChecked().catch(()=>false)) throw Error("Todos os prazos permaneceu marcado; consulta interrompida.");
+}
+async function setCreditMinimum(page,target){
+  // Only used if the first listing has no exact target (e.g. a capped result list).
+  const p=await panel(page,"Crédito / Parcela",SLIDERS+',input');
+  const fields=await p.locator('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"])').all();
+  const money=[];
+  for(const el of fields){
+    if(!await el.isVisible().catch(()=>false)) continue;
+    const n=creditNumber(await el.inputValue().catch(()=>""));
+    if(Number.isFinite(n)&&n>0) money.push({el,n});
+  }
+  const labels=await p.getByText(/^R\$\s*[\d.,]+$/i).all();
+  const displayed=[];
+  for(const el of labels) if(await el.isVisible().catch(()=>false)){
+    const n=creditNumber(await el.innerText().catch(()=>""));
+    if(Number.isFinite(n)&&n>0) displayed.push(n);
+  }
+  const bounds=[...new Set([...money.map(m=>m.n),...displayed])].sort((a,b)=>a-b);
+  if(bounds.length>=2&&(target<bounds[0]||target>bounds.at(-1))) return {outside:true,bounds:[bounds[0],bounds.at(-1)]};
+  if(money.length===2&&await money[0].el.isEditable().catch(()=>false)){
+    await money[0].el.fill(String(target)).catch(()=>null);
+    await money[0].el.press("Tab").catch(()=>null);
+    await settle(page);
+    if(creditNumber(await money[0].el.inputValue().catch(()=>""))===target) return {outside:false,method:"minimum_input"};
+  }
+  const handles=[];
+  for(const el of await p.locator(SLIDERS).all()) if(await el.isVisible().catch(()=>false)){
+    const b=await el.boundingBox();if(b)handles.push({el,b});
+  }
+  handles.sort((a,b)=>a.b.x-b.b.x);
+  // Prefer keyboard/native slider semantics. Never mutate the DOM or invoke a private portal API.
+  if(handles.length>=2&&bounds.length>=2){
+    const lower=handles[0].el;
+    const lo=bounds[0],hi=bounds.at(-1);
+    if(target===lo) return {outside:false,method:"minimum_already_selected"};
+    const b0=handles[0].b,b1=handles.at(-1).b;
+    const from=b0.x+b0.width/2,to=b1.x+b1.width/2,y=b0.y+b0.height/2;
+    await lower.scrollIntoViewIfNeeded();
+    const fresh0=await lower.boundingBox(),fresh1=await handles.at(-1).el.boundingBox();
+    if(fresh0&&fresh1&&hi>lo){
+      const x0=fresh0.x+fresh0.width/2,x1=fresh1.x+fresh1.width/2,yy=fresh0.y+fresh0.height/2;
+      await page.mouse.move(x0,yy);await page.mouse.down();
+      await page.mouse.move(x0+(x1-x0)*(target-lo)/(hi-lo),yy,{steps:12});
+      await page.mouse.up();await settle(page);
+      // Only an exact credit card from the resulting search will be accepted.
+      return {outside:false,method:"minimum_slider"};
+    }
+  }
+  throw Error("Controle ausente: ajuste da faixa de crédito");
+}
+async function openSearch(page,cfg,target=null){
   await page.goto(SIM,{waitUntil:"domcontentloaded",timeout:35000});
   await page.getByText(exact("Bem desejado")).first().waitFor({timeout:25000});
   assertRoute(page,/\/simulacao\/?$/i);
   await clickText(page,cfg.label);
   await selectOption(page,"Selecione uma tabela",cfg.table);
-  // The table selection loads the dependent price list asynchronously.
   await settle(page);
   const priceList=await selectOption(page,"Selecione uma lista de preço","Tabelas Nacionais",{singleFallback:true});
-  return await finishSearch(page,priceList);
-}
-async function finishSearch(page,priceList){
   await settle(page);
-  // Keep the full default credit range. Discover the portal's complete list of terms.
-  await clickText(page,"Prazo");
-  await settle(page);
-  const all=await visible(page.getByText(exact("Todos os prazos")));
-  if(!all) throw Error("Controle Todos os prazos indisponível.");
-  // Initial discovery uses the full term range; every rendered plan is visited, not just the first credit.
-  const checkbox=await visible(page.getByRole("checkbox",{name:exact("Todos os prazos")}));
-  if(checkbox) {if(!await checkbox.isChecked()) await checkbox.check();}
-  else await all.click({timeout:10000});
+  let creditFilter=null;
+  if(target!==null){
+    creditFilter=await setCreditMinimum(page,target);
+    if(creditFilter.outside) return {priceList,creditFilter,plans:[]};
+  }
+  await selectSingleTerm(page,cfg.term);
   await clickText(page,"Encontrar Grupo");
   await waitRoute(page,/\/simulacao\/condicoes\/?$/i);
   await page.getByText(exact("Planos encontrados")).first().waitFor({timeout:20000});
-  return priceList;
+  const plans=await scanPageScroll(page,()=>planCards(page));
+  // Fail closed if the term control was not actually honored.
+  if(plans.some(p=>p.term!==cfg.term)) throw Error("Prazo incorreto na busca: esperado "+cfg.term+" meses.");
+  return {priceList,creditFilter,plans};
 }
 async function planCards(page) {
   return page.locator("body").evaluate(body=>{
@@ -152,70 +264,131 @@ async function openPlan(page,key) {
   }
   throw Error("Plano não reencontrado.");
 }
-async function groupText(page) {
+async function groupText(page,cfg){
   await page.getByText(/Selecione o grupo/i).first().waitFor({timeout:20000});
-  // Expand only read-only detail controls; never click the group or continue the sale.
+  await settle(page);
   await page.evaluate(()=>window.scrollTo(0,0));
+  const identified=new Map(), rows=new Map(), errors=[];
   let endHits=0;
+  function collect(data){
+    for(const item of data.identified){
+      const k=item.grupo+"|"+String(item.bolsao);
+      const old=identified.get(k);
+      if(!old||item.missing.length<old.missing.length) identified.set(k,item);
+    }
+    for(const row of data.rows) rows.set(JSON.stringify(row),row);
+  }
+  async function read(){
+    const txt=await page.locator("body").innerText();
+    collect(parseGroupDetails(txt,cfg.segment,cfg.table));
+  }
   for(let i=0;i<160;i++){
-    const more=page.getByText(/^(?:mostrar|exibir|ver)\s+detalhes$/i);
-    const locs=await more.all();
-    for(const loc of locs) if(await loc.isVisible().catch(()=>false)) {await loc.click({timeout:5000});await page.waitForTimeout(150);}
+    // Actual screen displays "Ocultar detalhes" for opened cards. Only open explicit detail buttons.
+    // Resolve each current element afresh; nth locators change when a card is expanded.
+    for(let j=0;j<300;j++){
+      const controls=page.getByText(/^(?:mostrar|exibir|ver|abrir|visualizar)\s+detalhes$/i);
+      const loc=await visible(controls);
+      if(!loc) break;
+      const before=await controls.count();
+      try{await loc.click({timeout:3500});await page.waitForTimeout(120);await read();}
+      catch{errors.push("Controle de detalhes não acionado.");break;}
+      if(await controls.count()>=before){
+        errors.push("Controle de detalhes não confirmou abertura.");break;
+      }
+    }
+    await read();
     const pos=await page.evaluate(()=>({top:scrollY,height:document.documentElement.scrollHeight,viewport:innerHeight}));
-    if(pos.top+pos.viewport>=pos.height-8){if(++endHits>=3) return await page.locator("body").innerText();}
+    if(pos.top+pos.viewport>=pos.height-8){if(++endHits>=3)break;}
     else endHits=0;
     await page.evaluate(()=>scrollBy(0,Math.max(250,innerHeight*.78)));
     await page.waitForTimeout(350);
   }
-  throw Error("Lista de grupos não estabilizou.");
+  if(endHits<3) errors.push("Lista de grupos não estabilizou.");
+  const found=[...identified.values()];
+  const completeRows=[...rows.values()];
+  return {rows:completeRows,identified:found,missing:found.filter(x=>x.missing.length),errors:[...new Set(errors)]};
+}
+function safeError(error){
+  const msg=String(error?.message||"");
+  if(/^(Controle ausente|Opção não encontrada|Detalhes incompletos|Grupo sem seção|Nenhum grupo|Nenhum plano|Rolagem não|Lista de grupos|Plano não|Limite de tempo|Tela Convert|Percentual Convert|Prazo solicitado|Prazo incorreto|Todos os prazos)/.test(msg))return msg.slice(0,180);
+  if(/timeout/i.test(msg))return "Tempo limite de navegação ou leitura.";
+  return "Falha de navegação ou leitura.";
 }
 export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.now()+35*60*1000}){
-  const observations=[],segments=[];
+  const observations=[],segments=[],identified=[];
   const output=path.join(dataDir,"embracon-convert-groups.json");
   let report;
   async function save(){
-    report={version:1,source:"convert+",generated_at:new Date().toISOString(),complete:segments.length===SEGMENTS.length&&segments.every(s=>s.status==="complete"),segments,groups:consolidate(observations)};
-    // Deliberately read-only pilot. Absence cannot deactivate CRM records until coverage is validated against Newcon.
+    const byNumber=new Map();
+    for(const item of identified){
+      let record=byNumber.get(item.grupo);
+      if(!record){record={grupo:item.grupo,segmentos:[],observacoes:[]};byNumber.set(item.grupo,record);}
+      if(!record.segmentos.includes(item.segmento))record.segmentos.push(item.segmento);
+      const key=JSON.stringify(item);
+      if(!record.observacoes.some(o=>JSON.stringify(o)===key))record.observacoes.push(item);
+    }
+    report={version:2,source:"convert+",strategy:"targeted_credit_single_term",generated_at:new Date().toISOString(),coverage_validated:false,complete:segments.length===SEGMENTS.length&&segments.every(s=>s.status==="complete"),segments,identified_groups:[...byNumber.values()].sort((a,b)=>a.grupo.localeCompare(b.grupo)),groups:consolidate(observations)};
     await fs.writeFile(output+".tmp",JSON.stringify(report,null,2));await fs.rename(output+".tmp",output);
   }
   for(const cfg of SEGMENTS){
-    const seg={segmento:cfg.segment,tabela:cfg.table,status:"running",plans:0,processed:0,terms:[],errors:[]};segments.push(seg);
-    try{
-      if(Date.now()>deadline) throw Error("Limite de tempo de varredura.");
-      await onProgress("Consultando "+cfg.label+" · "+cfg.table);
-      seg.stage="seleção de tabela e lista de preço";
-      seg.price_list=await openSearch(page,cfg);
-      seg.stage="leitura dos planos";
-      const plans=await scanPageScroll(page,()=>planCards(page));
-      if(!plans.length) throw Error("Nenhum plano reconhecido.");
-      seg.plans=plans.length;
-      seg.terms=[...new Set(plans.map(p=>p.term))].sort((a,b)=>a-b);
-      for(const plan of plans){
-        if(Date.now()>deadline) throw Error("Limite de tempo de varredura.");
-        await onProgress(cfg.label+" · plano "+(seg.processed+1)+"/"+seg.plans+" · "+consolidate(observations).length+" grupos encontrados");
+    const seg={segmento:cfg.segment,tabela:cfg.table,status:"running",plans:0,processed:0,terms:[cfg.term],credits:cfg.credits,queries:[],errors:[]};segments.push(seg);
+    // Try one broad listing at a single term, then narrow only when a target was not listed.
+    let listing=null;
+    for(const target of cfg.credits){
+      const q={credit_requested:target,term:cfg.term,status:"running"};seg.queries.push(q);
+      try{
+        if(Date.now()>deadline)throw Error("Limite de tempo de varredura.");
+        await onProgress(cfg.label+" · "+cfg.term+" meses · "+(target===null?"crédito único":"R$ "+target.toLocaleString("pt-BR"))+" · "+consolidate(observations).length+" grupos completos");
+        seg.stage="seleção de tabela, prazo único e crédito";
+        if(!listing){
+          listing=await openSearch(page,cfg);
+          seg.price_list=listing.priceList;seg.plans=listing.plans.length;
+        }
+        let plan=pickCreditPlan(listing.plans,cfg.term,target);
+        if(!plan&&target!==null){
+          // Search results can be capped. Do not declare a credit missing until a targeted search.
+          listing=await openSearch(page,cfg,target);
+          seg.price_list=listing.priceList;
+          q.credit_filter=listing.creditFilter;
+          if(listing.creditFilter?.outside){
+            if(cfg.optionalCredits?.includes(target)){q.status="optional_unavailable";listing=null;await save();continue;}
+            throw Error("Nenhum plano: crédito fora dos limites disponíveis.");
+          }
+          plan=pickCreditPlan(listing.plans,cfg.term,target);
+        }
+        if(!plan){
+          if(cfg.optionalCredits?.includes(target)&&listing.creditFilter?.outside){q.status="optional_unavailable";listing=null;await save();continue;}
+          throw Error("Nenhum plano reconhecido para o crédito solicitado.");
+        }
+        q.credit_actual=creditNumber(plan.credit);
         seg.stage="abrir plano";
         await openPlan(page,plan.key);
         seg.stage="leitura dos grupos";
-        const txt=await groupText(page);
-        const rows=parseGroupText(txt,cfg.segment,cfg.table);
-        observations.push(...rows);seg.processed++;
+        const data=await groupText(page,cfg);
+        for(const item of data.identified)identified.push({...item,credit_consultado:q.credit_actual,prazo_consultado:cfg.term});
+        observations.push(...data.rows);
+        q.identified=data.identified.length;q.complete_groups=data.rows.length;q.missing=data.missing.map(x=>({grupo:x.grupo,fields:x.missing}));q.errors=data.errors;
+        q.status=data.identified.length&&data.rows.length&&!data.missing.length&&!data.errors.length?"complete":"partial";
+        if(!data.identified.length)q.errors.push("Nenhum grupo identificado na página.");
+        seg.processed++;
         await save();
-        if(seg.processed<plans.length){
-          await page.goBack({waitUntil:"domcontentloaded",timeout:25000});
+        // Reuse the listing for the next target if browser history restores it reliably.
+        await page.goBack({waitUntil:"domcontentloaded",timeout:25000}).then(async()=>{
           await waitRoute(page,/\/simulacao\/condicoes\/?$/i);
           await page.getByText(exact("Planos encontrados")).first().waitFor({timeout:20000});
-        }
+          const plans=await scanPageScroll(page,()=>planCards(page));
+          listing={...listing,plans};
+        }).catch(()=>{listing=null;});
+      }catch(error){
+        q.status="error";q.errors=[safeError(error)];listing=null;
       }
-      seg.status="complete";
-      seg.stage="concluído";
-    }catch(error){
-      // No URLs, page contents or credentials in diagnostic messages.
-      const msg=String(error?.message||"");
-      seg.errors.push(/^(Controle ausente|Opção não encontrada|Detalhes incompletos|Grupo sem seção|Nenhum grupo|Nenhum plano|Rolagem não|Lista de grupos|Plano não|Limite de tempo|Tela Convert|Percentual Convert)/.test(msg)?msg.slice(0,180):"Falha de navegação ou leitura do segmento.");
-      seg.status="error";
+      await save();
     }
+    seg.status=seg.queries.length===cfg.credits.length&&seg.queries.every(q=>q.status==="complete"||q.status==="optional_unavailable")?"complete":"error";
+    seg.errors=seg.queries.flatMap(q=>q.errors??[]);
+    seg.stage="concluído";
     await save();
-    if(Date.now()>deadline) break;
+    if(Date.now()>deadline)break;
   }
   return report;
 }

@@ -512,7 +512,12 @@ function calcularSimulacao(i: CalcInput) {
   const lanceProprioValor = Math.max(0, lanceOfertadoValor - recursosOfertados);
   const lanceDinheiroValor = lanceProprioValor;
   const novoCredito = Math.max(0, C - recursosOfertados);
-  const saldoDevedorFinal = Math.max(0, valorCategoria - totalPagoSemSeguro - lanceOfertadoValor);
+  // O lance total (inclusive embutido) cobre o FR diferido até o limite do redutor.
+  const percentualOferta = modeloLance === "parcela" && lanceBase === "parcela_termo"
+    ? lanceOfertParcelas / prazoTermo
+    : lanceOfertPct;
+  const frNaoReincorporado = C * frPct * Math.min(1 - fatorForma, Math.max(0, percentualOferta));
+  const saldoDevedorFinal = Math.max(0, valorCategoria - frNaoReincorporado - totalPagoSemSeguro - lanceOfertadoValor);
   const novaParcelaSemLimite = saldoDevedorFinal / prazoRestante;
   // Limitador pós-contemplação: percentual sobre o crédito contratado, sem taxas ou FR.
   const parcelaLimitante = limitEnabled ? C * limitadorPct : 0;

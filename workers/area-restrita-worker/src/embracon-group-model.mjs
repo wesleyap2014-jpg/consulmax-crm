@@ -15,6 +15,16 @@ export function creditNumber(value){
   if(!/^\d+(?:\.\d{3})*(?:,\d{1,2})?$/.test(s)) return NaN;
   return Number(s.replace(/\./g,"").replace(",","."));
 }
+// Monetary inputs in the Convert+ UI use Brazilian formatting.
+export function creditInputVariants(target){
+  if(!Number.isSafeInteger(target)||target<=0)throw Error("Crédito inválido.");
+  const formatted=target.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+  return [formatted,String(target),String(target*100)];
+}
+export function creditWindow(plans,term){
+  const values=plans.filter(p=>p.term===term).map(p=>creditNumber(p.credit)).filter(Number.isFinite);
+  return values.length?{min:Math.min(...values),max:Math.max(...values),count:values.length}:null;
+}
 export function pickCreditPlan(plans,term,credit){
   const matching=plans.filter(p=>p.term===term&&Number.isFinite(creditNumber(p.credit)));
   if(credit===null) return [...matching].sort((a,b)=>creditNumber(a.credit)-creditNumber(b.credit))[0]??null;

@@ -20,37 +20,33 @@ export function pickCreditPlan(plans,term,credit){
   if(credit===null) return [...matching].sort((a,b)=>creditNumber(a.credit)-creditNumber(b.credit))[0]??null;
   return matching.find(p=>creditNumber(p.credit)===credit)??null;
 }
-function pct(value) {
-  const v=Number(value.replace(",","."));
-  if(!Number.isFinite(v)||v<0||v>100) throw Error("Percentual Convert+ inválido.");
-  return v;
-}
+// Commercial policy confirmed by Consulmax. Zero fixed bid means no modality.
+export const BID_RULES=Object.freeze({
+  automoveis:Object.freeze({lances_fixos:Object.freeze([25,50]),embutido_max:25}),
+  motocicletas:Object.freeze({lances_fixos:Object.freeze([50]),embutido_max:25}),
+  imoveis:Object.freeze({lances_fixos:Object.freeze([25,50]),embutido_max:25}),
+  servicos:Object.freeze({lances_fixos:Object.freeze([]),embutido_max:0}),
+  pesados:Object.freeze({lances_fixos:Object.freeze([25,50]),embutido_max:25}),
+  imovel_estendido:Object.freeze({lances_fixos:Object.freeze([25,50]),embutido_max:25}),
+});
 export function parseGroupDetails(text,segment,table) {
+  if(!Object.hasOwn(BID_RULES,segment)) throw Error("Segmento Convert+ sem regra de lance configurada.");
+  const rule=BID_RULES[segment];
   const s=norm(text);
-  // Group identity comes from the actual heading, not the selected plan or a group count.
-  const re=/\(\s*(COM|SEM) VAGAS?\s*\)|\bGRUPO\s*[-–—:]\s*(\d{1,6})\b/g;
-  const markers=[...s.matchAll(re)];
+  // Section labels and explicit card status are both visible without opening details.
+  // A trailing "(sem vaga)" on the card overrides the section for that card.
+  const markers=[...s.matchAll(/\(\s*(COM|SEM) VAGAS?\s*\)|\bGRUPO\s*[-–—:]\s*(\d{1,6})\b(?:\s*\(\s*(COM|SEM) VAGAS?\s*\))?/g)];
   let availability=null;
   const rows=[],identified=[],errors=[];
-  for(let i=0;i<markers.length;i++){
-    const m=markers[i];
-    if(m[1]) {availability=m[1]==="COM"?"disponivel":"bolsao";continue;}
-    const grupo=m[2].padStart(6,"0");
-    const block=s.slice(m.index+m[0].length,markers[i+1]?.index??s.length);
-    const prazo=block.match(/PRAZO MAXIMO DE VENDA\s*:?\s*(\d{1,3})\b/);
-    const emb=block.match(/PERCENTUAL DE LANCE EMBUTIDO\s*:?\s*(\d+(?:[,.]\d+)?)\s*%/);
-    const fix=block.match(/PERCENTUAIS? DE LANCE FIXO PERMITIDOS?\s*:?\s*((?:\d+(?:[,.]\d+)?\s*%\s*(?:[|,;/]\s*)?)+|NAO PERMITIDO|NENHUM|NAO\b|--|–)/);
-    const missing=[];
-    if(!availability) missing.push("bolsao");
-    if(!prazo||Number(prazo[1])<1) missing.push("prazo_maximo");
-    let embutido=null,fixed=null;
-    try{if(emb) embutido=pct(emb[1]);}catch{}
-    try{if(fix) fixed=[...new Set([...fix[1].matchAll(/(\d+(?:[,.]\d+)?)\s*%/g)].map(x=>pct(x[1])))].sort((a,b)=>a-b);}catch{}
-    if(embutido===null) missing.push("embutido_max");
-    if(fixed===null) missing.push("lances_fixos");
-    const row={grupo,segmento:segment,tabela:table,prazo_maximo:prazo&&Number(prazo[1])>0?Number(prazo[1]):null,lances_fixos:fixed,embutido_max:embutido,bolsao:availability===null?null:availability==="bolsao",is_active:true};
+  for(const m of markers){
+    if(m[1]){availability=m[1]==="COM"?"disponivel":"bolsao";continue;}
+    const group=m[2].padStart(6,"0");
+    if(Number(group)===0)continue;
+    const status=m[3]?(m[3]==="COM"?"disponivel":"bolsao"):availability;
+    const missing=status===null?["bolsao"]:[];
+    const row={grupo:group,segmento:segment,tabela:table,lances_fixos:[...rule.lances_fixos],embutido_max:rule.embutido_max,bolsao:status===null?null:status==="bolsao",is_active:true,origem_lances:"regra_segmento"};
     identified.push({...row,missing});
-    if(missing.length) errors.push({grupo,missing});
+    if(missing.length)errors.push({grupo:group,missing});
     else rows.push(row);
   }
   return {rows,identified,errors};
@@ -58,8 +54,7 @@ export function parseGroupDetails(text,segment,table) {
 export function parseGroupText(text,segment,table) {
   const result=parseGroupDetails(text,segment,table);
   if(!result.identified.length) throw Error("Nenhum grupo identificado na página.");
-  if(result.errors.some(e=>e.missing.includes("bolsao"))) throw Error("Grupo sem seção Com vaga/Sem vaga.");
-  if(result.errors.length) throw Error("Detalhes incompletos do grupo "+result.errors[0].grupo+".");
+  if(result.errors.length) throw Error("Grupo sem seção Com vaga/Sem vaga.");
   return result.rows;
 }
 export function consolidate(observations) {
@@ -70,7 +65,7 @@ export function consolidate(observations) {
     if(!entry.segmentos.includes(row.segmento)) entry.segmentos.push(row.segmento);
     entry.bolsao=entry.bolsao&&row.bolsao;
     // Do not invent a combination of bid rules from distinct commercial conditions.
-    const condition={segmento:row.segmento,tabela:row.tabela,prazo_maximo:row.prazo_maximo,lances_fixos:row.lances_fixos,embutido_max:row.embutido_max,bolsao:row.bolsao};
+    const condition={segmento:row.segmento,tabela:row.tabela,lances_fixos:row.lances_fixos,embutido_max:row.embutido_max,bolsao:row.bolsao,origem_lances:row.origem_lances};
     const key=JSON.stringify(condition);
     if(!entry.ofertas.some(o=>JSON.stringify(o)===key)) entry.ofertas.push(condition);
   }

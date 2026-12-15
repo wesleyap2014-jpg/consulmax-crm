@@ -264,53 +264,63 @@ async function openPlan(page,key) {
   }
   throw Error("Plano não reencontrado.");
 }
+// Dismiss only the specific connection failure modal, never a confirmation of sale.
+async function dismissConnectionAlert(page){
+  if(!isConvertPortal(page.url()))return false;
+  const alert=await visible(page.getByText(exact("Falha de conexão")));
+  if(!alert)return false;
+  const ancestors=alert.locator("xpath=ancestor::*");
+  for(let i=await ancestors.count()-1;i>=0;i--){
+    const scope=ancestors.nth(i);
+    if(!await visible(scope.getByText(exact("Atenção!"))))continue;
+    const ok=scope.getByRole("button",{name:exact("OK")}).or(scope.getByText(exact("OK")));
+    const button=await visible(ok);
+    if(!button)continue;
+    if(await scope.getByText(exact("Selecionar")).count()||await scope.getByText(exact("Encontrar Grupo")).count())break;
+    await button.click({timeout:5000});
+    await alert.waitFor({state:"hidden",timeout:5000});
+    return true;
+  }
+  throw Error("Falha de conexão Convert+: comunicado não pôde ser fechado com segurança.");
+}
+async function checkConnection(page){
+  if(await dismissConnectionAlert(page))throw Error("Falha de conexão Convert+: comunicado fechado; repetir consulta.");
+}
 async function groupText(page,cfg){
+  await checkConnection(page);
   await page.getByText(/Selecione o grupo/i).first().waitFor({timeout:20000});
   await settle(page);
+  await checkConnection(page);
   await page.evaluate(()=>window.scrollTo(0,0));
-  const identified=new Map(), rows=new Map(), errors=[];
-  let endHits=0;
-  function collect(data){
-    for(const item of data.identified){
-      const k=item.grupo+"|"+String(item.bolsao);
-      const old=identified.get(k);
-      if(!old||item.missing.length<old.missing.length) identified.set(k,item);
-    }
-    for(const row of data.rows) rows.set(JSON.stringify(row),row);
-  }
-  async function read(){
-    const txt=await page.locator("body").innerText();
-    collect(parseGroupDetails(txt,cfg.segment,cfg.table));
-  }
+  const identified=new Map(),rows=new Map(),errors=[];
+  let endHits=0,lastSignature="";
   for(let i=0;i<160;i++){
-    // Actual screen displays "Ocultar detalhes" for opened cards. Only open explicit detail buttons.
-    // Resolve each current element afresh; nth locators change when a card is expanded.
-    for(let j=0;j<300;j++){
-      const controls=page.getByText(/^(?:mostrar|exibir|ver|abrir|visualizar)\s+detalhes$/i);
-      const loc=await visible(controls);
-      if(!loc) break;
-      const before=await controls.count();
-      try{await loc.click({timeout:3500});await page.waitForTimeout(120);await read();}
-      catch{errors.push("Controle de detalhes não acionado.");break;}
-      if(await controls.count()>=before){
-        errors.push("Controle de detalhes não confirmou abertura.");break;
-      }
+    await checkConnection(page);
+    const data=parseGroupDetails(await page.locator("body").innerText(),cfg.segment,cfg.table);
+    for(const item of data.identified){
+      const key=item.grupo+"|"+String(item.bolsao);
+      identified.set(key,item);
     }
-    await read();
+    for(const row of data.rows)rows.set(JSON.stringify(row),row);
     const pos=await page.evaluate(()=>({top:scrollY,height:document.documentElement.scrollHeight,viewport:innerHeight}));
-    if(pos.top+pos.viewport>=pos.height-8){if(++endHits>=3)break;}
-    else endHits=0;
+    const signature=identified.size+":"+pos.height;
+    if(pos.top+pos.viewport>=pos.height-8&&signature===lastSignature){
+      if(++endHits>=3)break;
+    }else endHits=0;
+    lastSignature=signature;
     await page.evaluate(()=>scrollBy(0,Math.max(250,innerHeight*.78)));
     await page.waitForTimeout(350);
   }
-  if(endHits<3) errors.push("Lista de grupos não estabilizou.");
+  await checkConnection(page);
+  if(endHits<3)errors.push("Lista de grupos não estabilizou.");
   const found=[...identified.values()];
   const completeRows=[...rows.values()];
-  return {rows:completeRows,identified:found,missing:found.filter(x=>x.missing.length),errors:[...new Set(errors)]};
+  return {rows:completeRows,identified:found,missing:found.filter(x=>x.missing.length&&!completeRows.some(r=>r.grupo===x.grupo)),errors};
 }
 function safeError(error){
   const msg=String(error?.message||"");
   if(/^(Controle ausente|Opção não encontrada|Detalhes incompletos|Grupo sem seção|Nenhum grupo|Nenhum plano|Rolagem não|Lista de grupos|Plano não|Limite de tempo|Tela Convert|Percentual Convert|Prazo solicitado|Prazo incorreto|Todos os prazos)/.test(msg))return msg.slice(0,180);
+  if(/^Falha de conexão Convert\+/.test(msg))return msg.slice(0,180);
   if(/timeout/i.test(msg))return "Tempo limite de navegação ou leitura.";
   return "Falha de navegação ou leitura.";
 }
@@ -327,7 +337,7 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
       const key=JSON.stringify(item);
       if(!record.observacoes.some(o=>JSON.stringify(o)===key))record.observacoes.push(item);
     }
-    report={version:2,source:"convert+",strategy:"targeted_credit_single_term",generated_at:new Date().toISOString(),coverage_validated:false,complete:segments.length===SEGMENTS.length&&segments.every(s=>s.status==="complete"),segments,identified_groups:[...byNumber.values()].sort((a,b)=>a.grupo.localeCompare(b.grupo)),groups:consolidate(observations)};
+    report={version:3,source:"convert+",strategy:"targeted_credit_single_term_no_details",bid_rules_source:"consulmax_segment_policy",prazo_maximo_source:"newcon_pending",generated_at:new Date().toISOString(),coverage_validated:false,complete:segments.length===SEGMENTS.length&&segments.every(s=>s.status==="complete"),segments,identified_groups:[...byNumber.values()].sort((a,b)=>a.grupo.localeCompare(b.grupo)),groups:consolidate(observations)};
     await fs.writeFile(output+".tmp",JSON.stringify(report,null,2));await fs.rename(output+".tmp",output);
   }
   for(const cfg of SEGMENTS){
@@ -335,8 +345,11 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
     // Try one broad listing at a single term, then narrow only when a target was not listed.
     let listing=null;
     for(const target of cfg.credits){
-      const q={credit_requested:target,term:cfg.term,status:"running"};seg.queries.push(q);
+      const q={credit_requested:target,term:cfg.term,status:"running",attempts:0,connection_retries:0};seg.queries.push(q);
+      for(let attempt=1;attempt<=3;attempt++){
+      q.attempts=attempt;
       try{
+        await checkConnection(page);
         if(Date.now()>deadline)throw Error("Limite de tempo de varredura.");
         await onProgress(cfg.label+" · "+cfg.term+" meses · "+(target===null?"crédito único":"R$ "+target.toLocaleString("pt-BR"))+" · "+consolidate(observations).length+" grupos completos");
         seg.stage="seleção de tabela, prazo único e crédito";
@@ -351,18 +364,20 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
           seg.price_list=listing.priceList;
           q.credit_filter=listing.creditFilter;
           if(listing.creditFilter?.outside){
-            if(cfg.optionalCredits?.includes(target)){q.status="optional_unavailable";listing=null;await save();continue;}
+            if(cfg.optionalCredits?.includes(target)){q.status="optional_unavailable";listing=null;await save();break;}
             throw Error("Nenhum plano: crédito fora dos limites disponíveis.");
           }
           plan=pickCreditPlan(listing.plans,cfg.term,target);
         }
         if(!plan){
-          if(cfg.optionalCredits?.includes(target)&&listing.creditFilter?.outside){q.status="optional_unavailable";listing=null;await save();continue;}
+          if(cfg.optionalCredits?.includes(target)&&listing.creditFilter?.outside){q.status="optional_unavailable";listing=null;await save();break;}
           throw Error("Nenhum plano reconhecido para o crédito solicitado.");
         }
         q.credit_actual=creditNumber(plan.credit);
         seg.stage="abrir plano";
+        await checkConnection(page);
         await openPlan(page,plan.key);
+        await checkConnection(page);
         seg.stage="leitura dos grupos";
         const data=await groupText(page,cfg);
         for(const item of data.identified)identified.push({...item,credit_consultado:q.credit_actual,prazo_consultado:cfg.term});
@@ -379,8 +394,21 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
           const plans=await scanPageScroll(page,()=>planCards(page));
           listing={...listing,plans};
         }).catch(()=>{listing=null;});
+        break;
       }catch(error){
-        q.status="error";q.errors=[safeError(error)];listing=null;
+        let connection=/^Falha de conexão Convert\+/.test(String(error?.message||""));
+        try{if(await dismissConnectionAlert(page))connection=true;}catch{connection=true;}
+        listing=null;
+        if(connection&&attempt<3&&Date.now()<deadline){
+          q.connection_retries++;
+          await onProgress(cfg.label+" · falha de conexão · nova tentativa "+(attempt+1)+"/3");
+          await save();
+          await page.waitForTimeout(attempt*2000);
+          continue;
+        }
+        q.status="error";q.errors=[connection?"Falha de conexão Convert+: consulta não confirmada.":safeError(error)];
+        break;
+      }
       }
       await save();
     }

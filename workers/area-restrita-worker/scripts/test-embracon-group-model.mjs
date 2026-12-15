@@ -29,3 +29,10 @@ assert.equal(SEGMENTS.find(s=>s.segment==="automoveis").term,60);
 const plans=[{term:80,credit:"R$ 45.000,00"},{term:60,credit:"R$ 45.000,00"},{term:60,credit:"R$ 90.000,00"}];
 assert.equal(pickCreditPlan(plans,60,45000),plans[1]);assert.equal(pickCreditPlan(plans,60,90000),plans[2]);assert.equal(pickCreditPlan(plans,60,46000),null);assert.equal(pickCreditPlan(plans,60,null),plans[1]);assert.equal(creditNumber("R$ 1.200.000,00"),1200000);
 console.log("Convert+: leitura sem detalhes, seis regras de segmento, zero sem modalidade, Bolsão, prazo reservado ao Newcon e 13 créditos-alvo aprovados.");
+
+import {creditInputVariants,creditWindow} from "../src/embracon-group-model.mjs";
+assert.deepEqual(creditInputVariants(600000),["600.000,00","600000","60000000"]);
+assert.deepEqual(creditInputVariants(1200000),["1.200.000,00","1200000","120000000"]);
+assert.deepEqual(creditWindow([{term:36,credit:"R$ 100.000,00"},{term:36,credit:"R$ 590.000,00"},{term:60,credit:"R$ 2.000.000,00"}],36),{min:100000,max:590000,count:2});
+assert.equal(creditWindow([],36),null);
+console.log("Convert+: formatação monetária e limites da listagem por prazo aprovados.");

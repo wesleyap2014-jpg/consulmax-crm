@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient"; // mantenha seu caminho de client
 
-const LOGIN_PATH = "/login";
+import { savePassword } from "@/lib/savePassword";
 
 export default function AlterarSenha() {
   const [email, setEmail] = useState<string>("");
@@ -17,48 +17,14 @@ export default function AlterarSenha() {
     })();
   }, []);
 
-  function validatePassword(pwd: string): string | null {
-    if (!pwd || pwd.length < 8) return "A senha deve ter pelo menos 8 caracteres.";
-    if (!/[A-Za-z]/.test(pwd) || !/[0-9]/.test(pwd)) {
-      return "A senha deve conter letras e números.";
-    }
-    return null;
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-
-    const problem = validatePassword(newPassword);
-    if (problem) return alert(problem);
-    if (newPassword !== confirm) return alert("A confirmação não confere.");
-
+    if (loading) return;
     try {
       setLoading(true);
-
-      // 1) Atualiza a senha
-      const { error: pwdErr } = await supabase.auth.updateUser({ password: newPassword });
-      if (pwdErr) {
-        alert(`Falha ao alterar a senha: ${pwdErr.message}`);
-        return;
-      }
-
-      // 2) LIMPA as flags que forçam troca de senha
-      const { error: metaErr } = await supabase.auth.updateUser({
-        data: {
-          must_change_password: false,
-          require_password_change: false,
-        },
-      });
-      if (metaErr) {
-        alert(`Senha trocada, mas houve falha ao atualizar os metadados: ${metaErr.message}`);
-        // ainda assim seguimos com logout para evitar loop
-      }
-
-      alert("Senha alterada com sucesso! Faça login novamente.");
-      await supabase.auth.signOut();
-
-      // 3) Redireciona para o login
-      window.location.href = LOGIN_PATH;
+      const problem = await savePassword(newPassword, confirm);
+      if (problem) return alert(problem);
+      window.location.replace("/");
     } catch (err: any) {
       alert(`Erro inesperado: ${err?.message || String(err)}`);
     } finally {
@@ -106,7 +72,7 @@ export default function AlterarSenha() {
             <ul style={styles.hint}>
               <li>Mínimo de 8 caracteres.</li>
               <li>Deve conter letras e números.</li>
-              <li>Após salvar, você fará login novamente.</li>
+              <li>Após salvar, você voltará ao CRM.</li>
             </ul>
           </>
         )}

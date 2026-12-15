@@ -559,9 +559,36 @@ export default function Usuarios() {
   const [editing, setEditing] = useState<any | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const [resending, setResending] = useState(false);
+
+  async function resendPassword() {
+    if (!editing || resending) return;
+    const expectedEmail = lower(editing.originalEmail);
+    if (!window.confirm("Enviar uma nova senha provisória para " + expectedEmail +
+      "? A senha atual deixará de funcionar e o usuário deverá criar outra no próximo acesso.")) return;
+    setResending(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return alert("Entre novamente no CRM.");
+      const response = await fetch("/api/users/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
+        body: JSON.stringify({ action: "resend", userId: editing.id, expectedEmail }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) return alert(result.error || "Envio não confirmado.");
+      alert("Nova senha provisória enviada para " + expectedEmail + ". Use apenas o e-mail mais recente.");
+    } catch {
+      alert("Não foi possível confirmar o envio. A senha anterior pode ter sido invalidada. Confira o e-mail antes de tentar novamente.");
+    } finally {
+      setResending(false);
+    }
+  }
+
   function openEdit(u: any) {
     setEditing({
       ...u,
+      originalEmail: u.email,
       role_ui: roleToUI(u.role),
       cpf: "",
       celular: u.phone ? maskPhone(String(u.phone)) : "",
@@ -1234,6 +1261,17 @@ export default function Usuarios() {
                 Fechar
               </button>
             </div>
+
+            {editing.is_active && editing.auth_user_id && editing.originalEmail && (
+              <div style={formSection}>
+                <h4 style={formSectionTitle}>Acesso ao CRM</h4>
+                <p style={subtitleSmall}>O envio substitui a senha atual e usa o e-mail de acesso cadastrado.</p>
+                <button type="button" style={btnGhost} disabled={resending || savingEdit || lower(editing.email || "") !== lower(editing.originalEmail)}
+                  onClick={resendPassword}>
+                  {resending ? "Enviando…" : "Reenviar senha provisória"}
+                </button>
+              </div>
+            )}
 
             <div style={formSection}>
               <h4 style={formSectionTitle}>Dados principais</h4>

@@ -1,4 +1,5 @@
 // /api/users/create.ts
+import { randomInt } from 'node:crypto'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { createClient } from '@supabase/supabase-js'
 
@@ -13,11 +14,25 @@ const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
 })
 
-function tempPassword(len = 12) {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'
-  return Array.from({ length: len })
-    .map(() => alphabet[Math.floor(Math.random() * alphabet.length)])
-    .join('')
+function tempPassword() {
+  const groups = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!@#$%']
+  const alphabet = groups.join('')
+  const pick = (chars: string) => chars[randomInt(chars.length)]
+  const chars = [...groups.map(pick), ...Array.from({ length: 12 }, () => pick(alphabet))]
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1)
+    const saved = chars[i]
+    chars[i] = chars[j]
+    chars[j] = saved
+  }
+  return chars.join('')
+}
+
+async function sendPassword(name: string, email: string, password: string) {
+  const { data, error } = await admin.functions.invoke('send-user-welcome-email', {
+    body: { name, email, temp_password: password, crm_url: 'https://crm.consulmaxconsorcios.com.br/login' },
+  })
+  if (error || !data?.ok) throw new Error('Envio não confirmado.')
 }
 
 // Apenas escopos válidos
@@ -77,6 +92,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const body: any =
       typeof req.body === 'string' && req.body.length ? JSON.parse(req.body) : req.body || {}
+
+    if (body?.action === 'resend') {
+      if (!body.userId || typeof body.userId !== 'string') return res.status(400).json({ error: 'Usuário inválido.' })
+      const { data: target, error } = await admin.from('users')
+        .select('auth_user_id,nome,email,is_active').eq('id', body.userId).maybeSingle()
+      if (error || !target?.auth_user_id || !target.is_active || target.auth_user_id === callerId) {
+        return res.status(403).json({ error: 'Selecione outro usuário com acesso ativo.' })
+      }
+      const { data: account, error: lookupError } = await admin.auth.admin.getUserById(target.auth_user_id)
+      const destination = account?.user?.email
+      if (lookupError || !destination || destination.toLowerCase() !== target.email?.trim().toLowerCase()
+        || destination.toLowerCase() !== body.expectedEmail) {
+        return res.status(409).json({ error: 'O e-mail do cadastro não confere com o de acesso. Confira o cadastro antes de reenviar.' })
+      }
+      const password = tempPassword()
+      const { error: changeError } = await admin.auth.admin.updateUserById(target.auth_user_id, {
+        password, user_metadata: { must_change_password: true },
+      })
+      if (changeError) return res.status(502).json({ error: 'Não foi possível gerar a nova senha.' })
+      try {
+        await sendPassword(target.nome || 'Usuário', destination, password)
+        return res.status(200).json({ ok: true })
+      } catch {
+        return res.status(502).json({ error: 'A senha anterior foi invalidada, mas o envio não foi confirmado. Reenvie ou use “Esqueci minha senha”.' })
+      }
+    }
 
     const nome: string = (body?.nome || '').trim()
     const email: string = (body?.email || '').trim().toLowerCase()
@@ -164,18 +205,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     let emailError: string | null = null
 
     try {
-      const { data: emailResult, error: emailFnError } = await admin.functions.invoke('send-user-welcome-email', {
-        body: {
-          name: nome,
-          email,
-          temp_password: tempPass,
-          crm_url: 'https://crm.consulmaxconsorcios.com.br/login',
-        },
-      })
-
-      if (emailFnError) throw emailFnError
-      if (!emailResult?.ok) throw new Error(emailResult?.error || 'A função de e-mail não confirmou o envio.')
-
+      await sendPassword(nome, email, tempPass)
       emailSent = true
     } catch (mailErr: any) {
       emailError = mailErr?.message || 'Falha ao enviar o e-mail de boas-vindas.'

@@ -1,7 +1,8 @@
 // src/pages/Login.tsx
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/lib/supabaseClient";
+import { savePassword } from "@/lib/savePassword";
+import { consumeRecovery, resolveLoginCode, supabase } from "@/lib/supabaseClient";
 
 type Mode = "login" | "reset";
 
@@ -29,54 +30,35 @@ export default function Login() {
   const [resetLoading, setResetLoading] = useState(false);
   const [resetMsg, setResetMsg] = useState<string | null>(null);
 
-  // ===== bootstrap: detecta ?code= / PASSWORD_RECOVERY / sessão =====
+  const [showPassword, setShowPassword] = useState(false);
   useEffect(() => {
     let mounted = true;
-    (async () => {
-      try {
-        const url = new URL(window.location.href);
-        const code = url.searchParams.get("code");
-        if (code) {
-          const { error } = await supabase.auth.exchangeCodeForSession(code);
-          if (!mounted) return;
-          if (error) {
-            console.warn("exchangeCodeForSession:", error.message);
-            setMode("login");
-            setBootLoading(false);
-            return;
-          }
-          setMode("reset");
-          setBootLoading(false);
-          return;
-        }
-
-        const { data } = await supabase.auth.getSession();
-
-        const { data: sub } = supabase.auth.onAuthStateChange((evt) => {
-          if (!mounted) return;
-          if (evt === "PASSWORD_RECOVERY") {
-            setMode("reset");
-            setBootLoading(false);
-          }
-        });
-
-        if (data.session) {
-          const mustChange =
-            data.session.user?.user_metadata?.must_change_password === true ||
-            data.session.user?.user_metadata?.require_password_change === true;
-          if (mustChange) setMode("reset");
-          else navigate("/", { replace: true });
-        }
-        if (mounted) setBootLoading(false);
-
-        return () => sub.subscription.unsubscribe();
-      } catch (e) {
-        console.warn(e);
-        if (mounted) setBootLoading(false);
+    let recovering = false;
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "PASSWORD_RECOVERY") recovering = true;
+    });
+    // O cliente já processa os links automaticamente. Nunca trocar o código duas vezes.
+    resolveLoginCode().then(() => supabase.auth.getSession()).then(({ data: { session } }) => {
+      if (!mounted) return;
+      const link = consumeRecovery(session?.access_token);
+      const meta = session?.user.user_metadata;
+      if (link.expired) {
+        window.history.replaceState(null, "", "/login");
+        setForgotOpen(true);
+        setForgotMsg("Link inválido ou vencido. Solicite um novo e use o e-mail mais recente.");
+      } else if (session && (recovering || link.matched || meta?.must_change_password || meta?.require_password_change)) {
+        setMode("reset");
+      } else if (session) {
+        navigate("/", { replace: true });
       }
-    })();
+    }).catch(() => {
+      if (mounted) alert("Não foi possível verificar sua sessão. Entre novamente.");
+    }).finally(() => {
+      if (mounted) setBootLoading(false);
+    });
     return () => {
       mounted = false;
+      sub.subscription.unsubscribe();
     };
   }, [navigate]);
 
@@ -139,24 +121,13 @@ export default function Login() {
 
   async function onSubmitReset(e: React.FormEvent) {
     e.preventDefault();
+    if (resetLoading) return;
     setResetMsg(null);
-    if (!newPwd || newPwd.length < 8) {
-      setResetMsg("A nova senha deve ter pelo menos 8 caracteres.");
-      return;
-    }
-    if (newPwd !== newPwd2) {
-      setResetMsg("As senhas não coincidem.");
-      return;
-    }
     try {
       setResetLoading(true);
-      const { error } = await supabase.auth.updateUser({ password: newPwd });
-      if (error) {
-        setResetMsg(error.message);
-        return;
-      }
-      setResetMsg("Senha atualizada com sucesso! Redirecionando…");
-      setTimeout(() => navigate("/", { replace: true }), 900);
+      const problem = await savePassword(newPwd, newPwd2);
+      if (problem) return setResetMsg(problem);
+      navigate("/", { replace: true });
     } catch (err: any) {
       setResetMsg(err?.message || String(err));
     } finally {
@@ -253,25 +224,28 @@ export default function Login() {
               Defina sua nova senha
             </h1>
             <p style={{ color: "#64748b", marginTop: 6, marginBottom: 16, textAlign: "center" }}>
-              Escolha uma senha forte para proteger sua conta.
+              Use pelo menos 8 caracteres, com letras e números.
             </p>
 
             <form onSubmit={onSubmitReset} style={{ display: "grid", gap: 10 }}>
               <input
-                type="password"
+                type={showPassword ? "text" : "password"} autoComplete="new-password"
                 placeholder="Nova senha (mín. 8 caracteres)"
                 value={newPwd}
                 onChange={(e) => setNewPwd(e.target.value)}
                 style={styles.input}
               />
               <input
-                type="password"
+                type={showPassword ? "text" : "password"} autoComplete="new-password"
                 placeholder="Confirmar nova senha"
                 value={newPwd2}
                 onChange={(e) => setNewPwd2(e.target.value)}
                 style={styles.input}
               />
 
+              <label style={{ fontSize: 13 }}>
+                <input type="checkbox" checked={showPassword} onChange={e => setShowPassword(e.target.checked)} /> Mostrar senhas
+              </label>
               {resetMsg ? <p style={{ color: "#6b7280", fontSize: 13, margin: 0 }}>{resetMsg}</p> : null}
 
               <button
@@ -282,7 +256,10 @@ export default function Login() {
                 {resetLoading ? "Atualizando..." : "Atualizar senha"}
               </button>
 
-              <button type="button" style={styles.buttonGhost} onClick={() => setMode("login")}>
+              <button type="button" style={styles.buttonGhost} disabled={resetLoading} onClick={async () => {
+                await supabase.auth.signOut({ scope: "local" });
+                window.location.replace("/login");
+              }}>
                 Voltar para login
               </button>
             </form>

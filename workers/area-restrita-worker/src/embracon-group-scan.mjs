@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { SEGMENTS,norm,creditNumber,creditInputVariants,creditWindow,pickCreditPlan,parseGroupDetails,consolidate } from "./embracon-group-model.mjs";
+import { SEGMENTS,norm,creditNumber,creditInputVariants,confirmedCreditRange,creditWindow,pickCreditPlan,parseGroupDetails,consolidate } from "./embracon-group-model.mjs";
 import { isConvertPortal } from "./embracon-portal-state.mjs";
 const SIM="https://www.convertmais.com.br/AdminConvertMais/ConvertMaisWeb/simulacao/";
 const clean=s=>String(s??"").replace(/\s+/g," ").trim();
@@ -166,103 +166,110 @@ async function selectSingleTerm(page,term){
   }
   if(check&&await check.isChecked().catch(()=>false)) throw Error("Todos os prazos permaneceu marcado; consulta interrompida.");
 }
-async function creditFields(p){
-  const fields=[];
-  for(const el of await p.locator('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"])').all()){
-    if(!await el.isVisible().catch(()=>false))continue;
-    const n=creditNumber(await el.inputValue().catch(()=>""));
-    const b=await el.boundingBox();
-    if(Number.isFinite(n)&&n>0&&b)fields.push({el,n,x:b.x});
+// Selectors confirmed in Wesley's manual JSON capture. Do not click a generic ancestor.
+const CREDIT_MIN='input#min-val[type="tel"]';
+const CREDIT_MAX='input#max-val[type="tel"]';
+const CREDIT_LOWER='.noUi-handle-lower[role="slider"]';
+const CREDIT_UPPER='.noUi-handle-upper[role="slider"]';
+async function creditPanel(page,trace=noopTrace){
+  const header=page.locator("span.header-title").filter({hasText:exact("Crédito / Parcela")});
+  if(await header.count()!==1)throw Error("Controle ausente: cabeçalho Crédito / Parcela.");
+  const h=header.first();
+  const ancestors=h.locator("xpath=ancestor::*");
+  let p=null;
+  for(let i=await ancestors.count()-1;i>=0;i--){
+    const candidate=ancestors.nth(i);
+    if(await candidate.locator(CREDIT_MIN).count()===1&&await candidate.locator(CREDIT_MAX).count()===1&&await candidate.locator(CREDIT_LOWER).count()===1&&await candidate.locator(CREDIT_UPPER).count()===1){p=candidate;break;}
   }
-  fields.sort((a,b)=>a.x-b.x);
-  if(fields.length===2)return {min:fields[0].n,max:fields[1].n,lower:fields[0].el};
-  // Some versions render the two currency boxes as text instead of inputs.
-  const labels=[];
-  for(const el of await p.getByText(/^R\$\s*[\d.,]+$/i).all()){
-    if(!await el.isVisible().catch(()=>false))continue;
-    const n=creditNumber(await el.innerText().catch(()=>"")),b=await el.boundingBox();
-    if(Number.isFinite(n)&&n>0&&b)labels.push({n,x:b.x});
+  if(!p)throw Error("Controle ausente: painel de crédito com campos confirmados.");
+  const min=p.locator(CREDIT_MIN),max=p.locator(CREDIT_MAX),lower=p.locator(CREDIT_LOWER),upper=p.locator(CREDIT_UPPER);
+  if(!await min.isVisible()||!await lower.isVisible()){
+    await traceStep(trace,"abrir_painel_credito",async()=>{
+      await h.scrollIntoViewIfNeeded();
+      await h.click({timeout:5000});
+      await min.waitFor({state:"visible",timeout:10000});
+      await lower.waitFor({state:"visible",timeout:10000});
+    });
   }
-  labels.sort((a,b)=>a.x-b.x);
-  if(labels.length===2)return {min:labels[0].n,max:labels[1].n,lower:null};
-  return null;
+  await max.waitFor({state:"visible",timeout:5000});
+  await upper.waitFor({state:"visible",timeout:5000});
+  await checkConnection(page);
+  const mode=p.locator('input[type="radio"][name="tipo"]');
+  if(await mode.count()!==2||!await mode.first().isChecked())
+    throw Error("Controle ausente: modo Crédito não confirmado.");
+  return {p,min,max,lower,upper};
+}
+async function readCreditRange(c){
+  const aria=async(el,name)=>{const v=await el.getAttribute(name);return v===null||v.trim()===""?NaN:Number(v);};
+  return {
+    min:creditNumber(await c.min.inputValue()),max:creditNumber(await c.max.inputValue()),
+    sliderMin:await aria(c.lower,"aria-valuenow"),sliderMax:await aria(c.upper,"aria-valuenow"),
+    allowedMin:await aria(c.lower,"aria-valuemin"),allowedMax:await aria(c.lower,"aria-valuemax")
+  };
 }
 async function setCreditMinimum(page,target,trace=noopTrace){
-  // Keep the current configuration; operate only on the left currency field.
-  const p=await traceStep(trace,"localizar_painel_credito",()=>panel(page,"Crédito / Parcela",SLIDERS+',input'));
-  const controls=await p.evaluate(el=>({
-    inputs:[...el.querySelectorAll("input")].map(x=>({type:x.type,readOnly:x.readOnly,disabled:x.disabled,visible:x.getBoundingClientRect().width>0})),
-    sliders:el.querySelectorAll('input[type="range"],[role="slider"],.noUi-handle,.ui-slider-handle,.slider-handle,.irs-handle').length
-  }));
-  await trace("inventario_controles","done",controls);
-  const creditMode=await visible(p.getByText(exact("Crédito")));
-  if(creditMode){
-    const pressed=await creditMode.getAttribute("aria-pressed").catch(()=>null);
-    if(pressed==="false"){await creditMode.click({timeout:5000});await settle(page);}
-  }
-  const original=await creditFields(p);
-  await trace("ler_limites_credito",original?"done":"error",original?{min:original.min,max:original.max,editable:!!original.lower&&await original.lower.isEditable().catch(()=>false)}:{});
-  if(!original||original.max<original.min)throw Error("Controle ausente: limites da faixa de crédito");
-  if(target>original.max)return {outside:true,bounds:[original.min,original.max]};
-  if(target===original.min)return {outside:false,method:"minimum_already_selected",bounds:[original.min,original.max]};
+  const c=await traceStep(trace,"localizar_painel_credito",()=>creditPanel(page,trace));
+  const original=await readCreditRange(c);
+  await trace("ler_limites_credito","done",original);
+  if(!Number.isFinite(original.min)||!Number.isFinite(original.max)||original.max<original.min||
+     !confirmedCreditRange(original,original.min,original.max))
+    throw Error("Controle ausente: limites do crédito não sincronizados.");
+  if(target>original.max||target<original.allowedMin)return {outside:true,bounds:[original.allowedMin,original.max]};
   const verified=async(method)=>{
-    const now=await creditFields(p);
-    await trace("verificar_credito_inicial",now&&now.min===target&&now.max===original.max?"done":"pending",{method,actual:now?{min:now.min,max:now.max}:null,target});
-    if(now&&now.min===target&&now.max===original.max)return {outside:false,method,bounds:[now.min,now.max]};
-    return null;
+    const now=await readCreditRange(c);
+    const ok=confirmedCreditRange(now,target,original.max);
+    await trace("verificar_credito_inicial",ok?"done":"pending",{method,actual:now,target});
+    return ok?{outside:false,method,bounds:[now.min,now.max]}:null;
   };
-  if(original.lower&&await original.lower.isEditable().catch(()=>false)){
-    // Try the actual monetary field, including masked input (digits in cents).
-    const variants=creditInputVariants(target);
-    for(const value of variants.slice(0,2)){
-      try{
-        await original.lower.fill(value,{timeout:4000});
-        await original.lower.press("Tab");await settle(page);
-        const confirmed=await verified("minimum_input");
-        if(confirmed)return confirmed;
-      }catch{}
-    }
-    try{
-      await original.lower.click({timeout:4000});
-      await original.lower.press("ControlOrMeta+a");
-      await original.lower.pressSequentially(variants[2],{delay:35});
-      await original.lower.press("Tab");await settle(page);
-      const confirmed=await verified("minimum_masked_input");
-      if(confirmed)return confirmed;
-    }catch{}
-  }
-  // Fallback for read-only monetary boxes. Verify both values after moving the left handle.
-  // Do not infer success from pixels: the requested credit must be visible as the new minimum.
-  const current=await creditFields(p);
-  const handles=[];
-  for(const el of await p.locator(SLIDERS).all())if(await el.isVisible().catch(()=>false)){
-    const b=await el.boundingBox();if(b)handles.push({el,b});
-  }
-  handles.sort((a,b)=>a.b.x-b.b.x);
-  if(current&&handles.length>=2&&current.max===original.max&&target>=current.min&&target<=current.max&&current.max>current.min){
-    const lower=handles[0].el,upper=handles.at(-1).el;
-    await lower.scrollIntoViewIfNeeded();
-    const b0=await lower.boundingBox(),b1=await upper.boundingBox();
-    if(b0&&b1){
+  let confirmation=await verified("minimum_already_selected");
+  if(confirmation)return confirmation;
+  // Reproduce the real interaction: move the left handle, then edit the
+  // masked monetary input if needed. Never change the upper bound.
+  if(target>=original.sliderMin&&target<=original.sliderMax&&original.sliderMax>original.sliderMin){
+    await traceStep(trace,"mover_slider_esquerdo",async()=>{
+      await c.lower.scrollIntoViewIfNeeded();
+      const b0=await c.lower.boundingBox(),b1=await c.upper.boundingBox();
+      if(!b0||!b1)throw Error("Controle ausente: barra deslizante de crédito.");
       const x0=b0.x+b0.width/2,x1=b1.x+b1.width/2,y=b0.y+b0.height/2;
       await page.mouse.move(x0,y);await page.mouse.down();
-      try{await page.mouse.move(x0+(x1-x0)*(target-current.min)/(current.max-current.min),y,{steps:16});}
+      try{await page.mouse.move(x0+(x1-x0)*(target-original.sliderMin)/(original.sliderMax-original.sliderMin),y,{steps:20});}
       finally{await page.mouse.up();}
       await settle(page);
-      let confirmed=await verified("minimum_slider");
-      if(confirmed)return confirmed;
-      // Correct a snapped value using bounded keyboard steps, only while the minimum moves.
-      for(let i=0;i<30;i++){
-        const before=await creditFields(p);
-        if(!before||before.max!==original.max||before.min===target)break;
-        await lower.press(before.min>target?"ArrowLeft":"ArrowRight").catch(()=>null);
-        await page.waitForTimeout(120);
-        confirmed=await verified("minimum_slider_keyboard");
-        if(confirmed)return confirmed;
-        const after=await creditFields(p);
-        if(!after||after.min===before.min||(before.min<target&&after.min>target)||(before.min>target&&after.min<target))break;
-      }
+    });
+    confirmation=await verified("minimum_slider");
+    if(confirmation)return confirmation;
+  }
+  if(await c.min.isEditable()){
+    const variants=creditInputVariants(target);
+    // Real keystrokes for the mask, followed by focusout to commit the value.
+    for(const value of [variants[2],variants[0],variants[1]]){
+      await checkConnection(page);
+      await c.min.click({timeout:4000});
+      await c.min.press("ControlOrMeta+a");
+      await c.min.press("Backspace");
+      await c.min.pressSequentially(value,{delay:45});
+      await c.max.click({timeout:4000});
+      await settle(page);
+      confirmation=await verified("minimum_masked_keyboard_focusout");
+      if(confirmation)return confirmation;
+      const state=await readCreditRange(c);
+      if(state.max!==original.max||state.sliderMax!==original.max)
+        throw Error("Crédito inicial não confirmado: limite superior alterado.");
     }
+  }
+  // noUiSlider supports keyboard increments. Use the observed ARIA state,
+  // not a guessed step or synthetic mutation of the slider's internal API.
+  for(let i=0;i<80;i++){
+    await checkConnection(page);
+    const before=await readCreditRange(c);
+    if(!Number.isFinite(before.sliderMin)||before.sliderMax!==original.max)break;
+    if(before.sliderMin===target)break;
+    await c.lower.press(before.sliderMin>target?"ArrowLeft":"ArrowRight",{timeout:3000}).catch(()=>null);
+    await page.waitForTimeout(120);
+    confirmation=await verified("minimum_slider_keyboard");
+    if(confirmation)return confirmation;
+    const after=await readCreditRange(c);
+    if(after.sliderMin===before.sliderMin||(before.sliderMin<target&&after.sliderMin>target)||(before.sliderMin>target&&after.sliderMin<target))break;
   }
   throw Error("Crédito inicial não confirmado: "+target+"; consulta não executada.");
 }
@@ -334,6 +341,14 @@ async function searchConfigured(page,cfg,priceList,target=null,trace=noopTrace){
     if(creditFilter.outside)return {priceList,creditFilter,plans:[],window:null};
   }
   await traceStep(trace,"confirmar_prazo_unico",()=>selectSingleTerm(page,cfg.term));
+  if(target!==null&&creditFilter&&!creditFilter.outside){
+    // A term change could reset the credit filter; re-open the panel if needed and confirm again.
+    const c=await creditPanel(page,trace);
+    const current=await readCreditRange(c);
+    const ok=confirmedCreditRange(current,target,creditFilter.bounds[1]);
+    await trace("confirmar_credito_antes_da_busca",ok?"done":"error",current);
+    if(!ok)throw Error("Crédito inicial não confirmado após seleção do prazo.");
+  }
   await checkConnection(page);
   await traceStep(trace,"acionar_encontrar_grupo",()=>clickText(page,"Encontrar Grupo"));
   await traceStep(trace,"aguardar_planos",async()=>{

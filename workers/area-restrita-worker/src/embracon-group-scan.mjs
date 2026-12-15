@@ -25,6 +25,24 @@ async function waitRoute(page,route){
   await page.waitForURL(u=>isConvertPortal(u.href)&&route.test(u.pathname),{timeout:25000});
   assertRoute(page,route);
 }
+// Do not report session IDs, query strings, HTML, screenshots or raw page text.
+function routeKind(page){
+  try{
+    const u=new URL(page.url());
+    if(!isConvertPortal(u.href))return "fora_convert";
+    if(/\/simulacao\/condicoes\/?$/i.test(u.pathname))return "planos";
+    if(/\/grupos\/?$/i.test(u.pathname))return "grupos";
+    if(/\/simulacao\/?$/i.test(u.pathname))return "formulario";
+    if(/\/simulacao(?:\/[^/]+)*\/?$/i.test(u.pathname))return "outra_rota_simulacao";
+    return "outra_rota_convert";
+  }catch{return "rota_indisponivel";}
+}
+const noopTrace=async()=>{};
+async function traceStep(trace,name,fn){
+  await trace(name,"running");
+  try{const result=await fn();await trace(name,"done");return result;}
+  catch(error){await trace(name,"error",{error:safeError(error)});throw error;}
+}
 async function selectOption(page,placeholder,wanted,{singleFallback=false}={}){
   const targetNorm=norm(wanted),placeholderNorm=norm(placeholder);
   const started=Date.now(),deadline=started+22000;
@@ -169,20 +187,27 @@ async function creditFields(p){
   if(labels.length===2)return {min:labels[0].n,max:labels[1].n,lower:null};
   return null;
 }
-async function setCreditMinimum(page,target){
+async function setCreditMinimum(page,target,trace=noopTrace){
   // Keep the current configuration; operate only on the left currency field.
-  const p=await panel(page,"Crédito / Parcela",SLIDERS+',input');
+  const p=await traceStep(trace,"localizar_painel_credito",()=>panel(page,"Crédito / Parcela",SLIDERS+',input'));
+  const controls=await p.evaluate(el=>({
+    inputs:[...el.querySelectorAll("input")].map(x=>({type:x.type,readOnly:x.readOnly,disabled:x.disabled,visible:x.getBoundingClientRect().width>0})),
+    sliders:el.querySelectorAll('input[type="range"],[role="slider"],.noUi-handle,.ui-slider-handle,.slider-handle,.irs-handle').length
+  }));
+  await trace("inventario_controles","done",controls);
   const creditMode=await visible(p.getByText(exact("Crédito")));
   if(creditMode){
     const pressed=await creditMode.getAttribute("aria-pressed").catch(()=>null);
     if(pressed==="false"){await creditMode.click({timeout:5000});await settle(page);}
   }
   const original=await creditFields(p);
+  await trace("ler_limites_credito",original?"done":"error",original?{min:original.min,max:original.max,editable:!!original.lower&&await original.lower.isEditable().catch(()=>false)}:{});
   if(!original||original.max<original.min)throw Error("Controle ausente: limites da faixa de crédito");
   if(target>original.max)return {outside:true,bounds:[original.min,original.max]};
   if(target===original.min)return {outside:false,method:"minimum_already_selected",bounds:[original.min,original.max]};
   const verified=async(method)=>{
     const now=await creditFields(p);
+    await trace("verificar_credito_inicial",now&&now.min===target&&now.max===original.max?"done":"pending",{method,actual:now?{min:now.min,max:now.max}:null,target});
     if(now&&now.min===target&&now.max===original.max)return {outside:false,method,bounds:[now.min,now.max]};
     return null;
   };
@@ -241,7 +266,9 @@ async function setCreditMinimum(page,target){
   }
   throw Error("Crédito inicial não confirmado: "+target+"; consulta não executada.");
 }
-const FORM_ROUTE=/\/simulacao\/?$/i;
+// A restored form may be served at a subroute. Require the known form controls,
+ // not an exact pathname alone; no login or unrelated Convert+ route is accepted.
+const FORM_ROUTE=/\/simulacao(?:\/(?!condicoes(?:\/|$))[^/]+)*\/?$/i;
 const PLANS_ROUTE=/\/simulacao\/condicoes\/?$/i;
 async function selectedOption(page,placeholder,wanted){
   for(const select of await page.locator("select").all()){
@@ -251,60 +278,92 @@ async function selectedOption(page,placeholder,wanted){
   }
   return !!await visible(page.getByText(exact(wanted)));
 }
-async function returnScreen(page,route,heading){
+async function screenMatches(page,route,heading){
+  if(!isConvertPortal(page.url())||!route.test(new URL(page.url()).pathname))return false;
+  if(!await visible(page.getByText(exact(heading))))return false;
+  if(heading==="Bem desejado"&&!await visible(page.getByText(exact("Encontrar Grupo"))))return false;
+  return true;
+}
+async function waitScreen(page,route,heading,timeout=12000){
+  const until=Date.now()+timeout;
+  while(Date.now()<until){
+    await checkConnection(page);
+    if(await screenMatches(page,route,heading))return true;
+    await page.waitForTimeout(300);
+  }
+  return false;
+}
+async function returnScreen(page,route,heading,trace=noopTrace){
   await checkConnection(page);
-  if(!route.test(new URL(page.url()).pathname)){
-    // Use the portal's own Voltar action to preserve the simulation session.
-    const rx=exact("Voltar");
-    const button=await visible(page.getByRole("button",{name:rx}).or(page.getByRole("link",{name:rx})).or(page.getByText(rx)));
-    if(button){
-      await button.click({timeout:10000});
-      await waitRoute(page,route);
-    }else{
-      await page.goBack({waitUntil:"domcontentloaded",timeout:25000});
-      await waitRoute(page,route);
+  if(await screenMatches(page,route,heading))return;
+  const from=routeKind(page);
+  const rx=exact("Voltar");
+  const button=await visible(page.getByRole("button",{name:rx}).or(page.getByRole("link",{name:rx})).or(page.getByText(rx)));
+  await trace("localizar_voltar","done",{method:button?"portal":"historico",from});
+  let clickFailed=false;
+  if(button){
+    await trace("acionar_voltar_portal","running");
+    try{await button.click({timeout:6000,noWaitAfter:true});}
+    catch{clickFailed=true;}
+    await trace("acionar_voltar_portal",clickFailed?"error":"done",{route:routeKind(page)});
+    if(await waitScreen(page,route,heading)){
+      await trace("confirmar_tela_restaurada","done",{route:routeKind(page),method:"portal"});
+      await settle(page);return;
     }
   }
-  assertRoute(page,route);
-  await page.getByText(exact(heading)).first().waitFor({timeout:20000});
-  await settle(page);
-  await checkConnection(page);
+  // History fallback is permitted only if we are still on the original screen,
+  // to avoid accidentally going back twice after a slow or partial navigation.
+  if(routeKind(page)===from&&isConvertPortal(page.url())){
+    await trace("voltar_historico","running");
+    await page.goBack({waitUntil:"domcontentloaded",timeout:12000}).catch(()=>null);
+    if(await waitScreen(page,route,heading)){
+      await trace("voltar_historico","done",{route:routeKind(page)});
+      await trace("confirmar_tela_restaurada","done",{route:routeKind(page),method:"historico"});
+      await settle(page);return;
+    }
+    await trace("voltar_historico","error",{route:routeKind(page)});
+  }
+  await trace("confirmar_tela_restaurada","error",{route:routeKind(page)});
+  throw Error("Retorno à simulação não confirmado: "+routeKind(page)+".");
 }
-async function searchConfigured(page,cfg,priceList,target=null){
+async function searchConfigured(page,cfg,priceList,target=null,trace=noopTrace){
   assertRoute(page,FORM_ROUTE);
   let creditFilter=null;
   if(target!==null){
-    creditFilter=await setCreditMinimum(page,target);
+    creditFilter=await traceStep(trace,"ajustar_credito_inicial",()=>setCreditMinimum(page,target,trace));
     if(creditFilter.outside)return {priceList,creditFilter,plans:[],window:null};
   }
-  await selectSingleTerm(page,cfg.term);
+  await traceStep(trace,"confirmar_prazo_unico",()=>selectSingleTerm(page,cfg.term));
   await checkConnection(page);
-  await clickText(page,"Encontrar Grupo");
-  await waitRoute(page,PLANS_ROUTE);
-  await page.getByText(exact("Planos encontrados")).first().waitFor({timeout:20000});
-  const plans=await scanPageScroll(page,()=>planCards(page));
+  await traceStep(trace,"acionar_encontrar_grupo",()=>clickText(page,"Encontrar Grupo"));
+  await traceStep(trace,"aguardar_planos",async()=>{
+    if(!await waitScreen(page,PLANS_ROUTE,"Planos encontrados",25000))throw Error("Nenhum plano: tela de resultados não confirmada.");
+  });
+  const plans=await traceStep(trace,"ler_listagem_planos",()=>scanPageScroll(page,()=>planCards(page)));
   if(plans.some(p=>p.term!==cfg.term))throw Error("Prazo incorreto na busca: esperado "+cfg.term+" meses.");
   return {priceList,creditFilter,plans,window:creditWindow(plans,cfg.term)};
 }
-async function openSearch(page,cfg){
+async function openSearch(page,cfg,trace=noopTrace){
   await page.goto(SIM,{waitUntil:"domcontentloaded",timeout:35000});
   await page.getByText(exact("Bem desejado")).first().waitFor({timeout:25000});
   assertRoute(page,FORM_ROUTE);
-  await clickText(page,cfg.label);
-  await selectOption(page,"Selecione uma tabela",cfg.table);
+  await traceStep(trace,"selecionar_segmento",()=>clickText(page,cfg.label));
+  await traceStep(trace,"selecionar_tabela",()=>selectOption(page,"Selecione uma tabela",cfg.table));
   await settle(page);
-  const priceList=await selectOption(page,"Selecione uma lista de preço","Tabelas Nacionais",{singleFallback:true});
+  const priceList=await traceStep(trace,"selecionar_lista_precos",()=>selectOption(page,"Selecione uma lista de preço","Tabelas Nacionais",{singleFallback:true}));
   await settle(page);
-  return searchConfigured(page,cfg,priceList);
+  return searchConfigured(page,cfg,priceList,null,trace);
 }
-async function refineSearch(page,cfg,listing,target){
+async function refineSearch(page,cfg,listing,target,trace=noopTrace){
   // Navigate back to the same form; no goto, no fresh table/list selection.
-  await returnScreen(page,FORM_ROUTE,"Bem desejado");
-  if(!await selectedOption(page,"Selecione uma tabela",cfg.table))
-    throw Error("Configuração da simulação não preservada: tabela comercial.");
-  if(!await selectedOption(page,"Selecione uma lista de preço",listing.priceList))
-    throw Error("Configuração da simulação não preservada: lista de preços.");
-  return searchConfigured(page,cfg,listing.priceList,target);
+  await traceStep(trace,"retornar_formulario",()=>returnScreen(page,FORM_ROUTE,"Bem desejado",trace));
+  await traceStep(trace,"confirmar_tabela_e_lista",async()=>{
+    if(!await selectedOption(page,"Selecione uma tabela",cfg.table))
+      throw Error("Configuração da simulação não preservada: tabela comercial.");
+    if(!await selectedOption(page,"Selecione uma lista de preço",listing.priceList))
+      throw Error("Configuração da simulação não preservada: lista de preços.");
+  });
+  return searchConfigured(page,cfg,listing.priceList,target,trace);
 }
 async function planCards(page) {
   return page.locator("body").evaluate(body=>{
@@ -406,10 +465,49 @@ async function groupText(page,cfg){
 }
 function safeError(error){
   const msg=String(error?.message||"");
-  if(/^(Controle ausente|Opção não encontrada|Detalhes incompletos|Grupo sem seção|Nenhum grupo|Nenhum plano|Rolagem não|Lista de grupos|Plano não|Limite de tempo|Tela Convert|Percentual Convert|Prazo solicitado|Prazo incorreto|Todos os prazos|Crédito inicial não confirmado|Configuração da simulação não preservada)/.test(msg))return msg.slice(0,180);
+  if(/^(Controle ausente|Opção não encontrada|Detalhes incompletos|Grupo sem seção|Nenhum grupo|Nenhum plano|Rolagem não|Lista de grupos|Plano não|Limite de tempo|Tela Convert|Percentual Convert|Prazo solicitado|Prazo incorreto|Todos os prazos|Crédito inicial não confirmado|Configuração da simulação não preservada|Retorno à simulação não confirmado)/.test(msg))return msg.slice(0,180);
   if(/^Falha de conexão Convert\+/.test(msg))return msg.slice(0,180);
   if(/timeout/i.test(msg))return "Tempo limite de navegação ou leitura.";
   return "Falha de navegação ou leitura.";
+}
+export async function diagnoseCreditRefine(page,{dataDir,onProgress}){
+  const cfg=SEGMENTS.find(s=>s.segment==="imoveis");
+  const target=600000;
+  const output=path.join(dataDir,"embracon-convert-groups.json");
+  const report={version:5,source:"convert+",mode:"diagnose_credit",segment:cfg.segment,table:cfg.table,term:cfg.term,target,complete:false,coverage_validated:false,segments:[],groups:[],steps:[],initial_window:null,refined_window:null,credit_filter:null};
+  async function save(){
+    await fs.writeFile(output+".tmp",JSON.stringify(report,null,2));await fs.rename(output+".tmp",output);
+  }
+  const trace=async(step,status,details={})=>{
+    report.steps.push({step,status,route:routeKind(page),at:new Date().toISOString(),...details});
+    await save();
+    if(status==="running")await onProgress("Diagnóstico Imóvel R$ 600 mil · "+step.replace(/_/g," "));
+  };
+  try{
+    await trace("iniciar_diagnostico","running");
+    const listing=await traceStep(trace,"busca_inicial",()=>openSearch(page,cfg,trace));
+    report.initial_window=listing.window;
+    await trace("janela_inicial","done",{window:listing.window});
+    // Reproduce the failing route, after visiting a real low-credit plan.
+    const low=pickCreditPlan(listing.plans,cfg.term,200000);
+    if(!low)throw Error("Nenhum plano reconhecido para o crédito de referência de 200000.");
+    await traceStep(trace,"abrir_plano_200_mil",()=>openPlan(page,low.key));
+    await traceStep(trace,"confirmar_grupos_200_mil",()=>groupText(page,cfg));
+    await traceStep(trace,"retornar_lista_planos",()=>returnScreen(page,PLANS_ROUTE,"Planos encontrados",trace));
+    const refined=await traceStep(trace,"pesquisar_credito_600_mil",()=>refineSearch(page,cfg,listing,target,trace));
+    report.refined_window=refined.window;report.credit_filter=refined.creditFilter;
+    await trace("janela_refinada","done",{window:refined.window});
+    const plan=pickCreditPlan(refined.plans,cfg.term,target);
+    if(!plan)throw Error("Nenhum plano reconhecido para o crédito solicitado.");
+    await traceStep(trace,"abrir_plano_600_mil",()=>openPlan(page,plan.key));
+    const data=await traceStep(trace,"ler_grupos_600_mil",()=>groupText(page,cfg));
+    report.groups=consolidate(data.rows);
+    report.complete=data.rows.length>0&&!data.errors.length&&!data.missing.length;
+    report.groups_identified=data.identified.length;
+    if(!report.complete)report.error="Leitura dos grupos do plano não concluída.";
+    await trace("resultado",report.complete?"done":"error",{groups:report.groups.length});
+  }catch(error){report.error=safeError(error);await trace("resultado","error",{error:report.error});}
+  await save();return report;
 }
 export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.now()+35*60*1000}){
   const observations=[],segments=[],identified=[];
@@ -449,7 +547,12 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
           // Search results can be capped. Do not declare a credit missing until a targeted search.
           q.previous_window=listing.window??creditWindow(listing.plans,cfg.term);
           seg.stage="retornar à simulação e ajustar crédito inicial";
-          listing=await refineSearch(page,cfg,listing,target);
+          const trace=async(step,status,details={})=>{
+            (q.trace??=[]).push({step,status,route:routeKind(page),...details});
+            await save();
+            if(status==="running")await onProgress(cfg.label+" · "+step.replace(/_/g," "));
+          };
+          listing=await refineSearch(page,cfg,listing,target,trace);
           seg.price_list=listing.priceList;
           q.credit_filter=listing.creditFilter;
           q.refined_window=listing.window;

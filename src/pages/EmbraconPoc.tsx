@@ -95,7 +95,7 @@ export default function EmbraconPoc() {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  async function execute(action: "start" | "scan" = "start") {
+  async function execute(action: "start" | "scan" | "diagnose_credit" = "start") {
     setStarting(true);
     setError(null);
     try {
@@ -172,6 +172,7 @@ export default function EmbraconPoc() {
             </Button>
 
             <Button onClick={() => execute("scan")} disabled={busy} variant="outline">Buscar grupos Convert+ (teste)</Button>
+            <Button onClick={() => execute("diagnose_credit")} disabled={busy} variant="outline">Diagnóstico Imóvel · R$ 600 mil</Button>
             <Button variant="outline" onClick={() => load()} disabled={refreshing}>
               <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
               Atualizar

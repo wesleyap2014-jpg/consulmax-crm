@@ -123,7 +123,7 @@ async function markDispatchError(message: string) {
     .eq("key", SESSION_KEY);
 }
 
-async function dispatchGithubWorkflow(mode: "poc" | "scan") {
+async function dispatchGithubWorkflow(mode: "poc" | "scan" | "diagnose_credit") {
   if (!GITHUB_ACTIONS_TOKEN) throw new Error("GITHUB_ACTIONS_TOKEN não está configurado na Vercel.");
 
   const response = await fetch(githubDispatchUrl(), {
@@ -204,7 +204,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       await resetRuntimeSession("Aguardando o GitHub disponibilizar o runner Embracon.");
-      await dispatchGithubWorkflow(req.body?.action === "scan" ? "scan" : "poc");
+      await dispatchGithubWorkflow(req.body?.action === "diagnose_credit" ? "diagnose_credit" : req.body?.action === "scan" ? "scan" : "poc");
 
       return res.status(202).json({
         ...serializeSession(await loadRuntimeSession()),

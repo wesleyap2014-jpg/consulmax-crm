@@ -6,7 +6,7 @@ on:
       mode:
         description: "Modo de execução"
         type: choice
-        options: [poc, scan]
+        options: [poc, scan, diagnose_credit]
         default: poc
 
 permissions:

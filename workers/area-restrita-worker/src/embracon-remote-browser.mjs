@@ -6,8 +6,9 @@ import { chromium } from "playwright";
 // First-party entry allows MSAL to generate fresh state, nonce and PKCE.
 const LOGIN_URL = "https://www.convertmais.com.br/AdminConvertMais/ConvertMaisWeb/login/";
 import { isMicrosoftLogin, isConvertPortal, isConvertLoginRoute, classifyConvertPage } from "./embracon-portal-state.mjs";
-import { scanConvertGroups } from "./embracon-group-scan.mjs";
-const SCAN_GROUPS = process.env.EMBRACON_RUN_MODE === "scan";
+import { scanConvertGroups, diagnoseCreditRefine } from "./embracon-group-scan.mjs";
+const DIAGNOSE_CREDIT = process.env.EMBRACON_RUN_MODE === "diagnose_credit";
+const SCAN_GROUPS = process.env.EMBRACON_RUN_MODE === "scan" || DIAGNOSE_CREDIT;
 const USERNAME = String(process.env.CONVERT_ROBOT_USERNAME || "").trim();
 const PASSWORD = String(process.env.CONVERT_ROBOT_PASSWORD || "");
 const DATA_DIR = path.resolve(process.env.AREA_RESTRITA_DATA_DIR || "/data");
@@ -224,8 +225,9 @@ async function monitor(chrome, browser) {
         } else if (state === "mapping_ready") {
           if (SCAN_GROUPS) {
             await setStatus("scanning_groups",{message:"Iniciando varredura de grupos Convert+."});
-            const report=await scanConvertGroups(page,{dataDir:DATA_DIR,onProgress:message=>setStatus("scanning_groups",{message})});
-            await setStatus(report.complete?"scan_complete":"scan_partial",{message:`Varredura ${report.complete?"completa":"parcial"}: ${report.groups.length} grupos únicos; ${report.segments.filter(s=>s.status==="complete").length}/6 segmentos. Consulte o diagnóstico no GitHub. Nenhum dado comercial alterado.`});
+            const run=DIAGNOSE_CREDIT?diagnoseCreditRefine:scanConvertGroups;
+            const report=await run(page,{dataDir:DATA_DIR,onProgress:message=>setStatus("scanning_groups",{message})});
+            await setStatus(report.complete?"scan_complete":"scan_partial",{message:DIAGNOSE_CREDIT?`Diagnóstico Imóvel R$ 600 mil: ${report.complete?"concluído":"falhou"}; ${report.groups.length} grupos. ${report.error||"Consulte o relatório de etapas no GitHub."} Nenhum dado comercial alterado.`:`Varredura ${report.complete?"completa":"parcial"}: ${report.groups.length} grupos únicos; ${report.segments.filter(s=>s.status==="complete").length}/6 segmentos. Consulte o diagnóstico no GitHub. Nenhum dado comercial alterado.`});
             return;
           }
           message = "Convert+ acessível. Navegue até a consulta de grupos no navegador remoto.";

@@ -9,6 +9,16 @@ export const SEGMENTS = [
   {segment:"imovel_estendido",label:"IMÓVEL ESTENDIDO",table:"SELECT ESTENDIDO",term:200,credits:[200000,600000,1200000]},
 ];
 export const norm = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim().toUpperCase();
+// Lists actually used in successful pilot queries; do not substitute another commercial list.
+export const commercialPriceList = segment => segment==="servicos"?"SERVIÇOS":"Tabelas Nacionais";
+export function commercialOptionState(options,placeholder,wanted){
+  const p=norm(placeholder),w=norm(wanted);
+  const recognized=options.some(o=>norm(o.label)===p);
+  const available=options.filter(o=>!o.disabled&&o.value&&norm(o.label)&&norm(o.label)!==p);
+  const matches=available.filter(o=>norm(o.label)===w);
+  return {recognized,availableCount:available.length,choice:matches.length===1?matches[0]:null,
+    selected:matches.length===1&&matches[0].selected===true};
+}
 export function creditNumber(value){
   if(typeof value==="number") return value;
   const s=String(value??"").trim().replace(/^R\$\s*/i,"");

@@ -45,3 +45,13 @@ assert.equal(confirmedCreditRange({...manualRange,sliderMax:1900000},600000,2000
 assert.equal(confirmedCreditRange({...manualRange,min:460000},600000,2000000),false);
 assert.equal(confirmedCreditRange(null,600000,2000000),false);
 console.log("Convert+: confirmação cruzada dos campos e do noUiSlider aprovada.");
+
+import {commercialPriceList,commercialOptionState} from "../src/embracon-group-model.mjs";
+assert.equal(commercialPriceList("servicos"),"SERVIÇOS");
+assert.equal(commercialPriceList("imoveis"),"Tabelas Nacionais");
+const priceOptions=[{label:"Selecione uma lista de preço",value:"",selected:false},{label:"Tabelas Nacionais",value:"2",selected:true}];
+assert.equal(commercialOptionState(priceOptions,"Selecione uma lista de preço","Tabelas Nacionais").selected,true);
+assert.equal(commercialOptionState(priceOptions,"Selecione uma lista de preço","SERVIÇOS").choice,null);
+assert.equal(commercialOptionState([{...priceOptions[0]},{...priceOptions[1],disabled:true}],"Selecione uma lista de preço","Tabelas Nacionais").selected,false);
+assert.equal(commercialOptionState([...priceOptions,{...priceOptions[1],value:"3"}],"Selecione uma lista de preço","Tabelas Nacionais").choice,null);
+console.log("Convert+: validação exata das listas comerciais aprovada.");

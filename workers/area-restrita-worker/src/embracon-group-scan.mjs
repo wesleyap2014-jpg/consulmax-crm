@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { SEGMENTS,norm,creditNumber,creditInputVariants,confirmedCreditRange,creditWindow,pickCreditPlan,parseGroupDetails,consolidate } from "./embracon-group-model.mjs";
+import { SEGMENTS,norm,commercialPriceList,commercialOptionState,creditNumber,creditInputVariants,confirmedCreditRange,creditWindow,pickCreditPlan,parseGroupDetails,consolidate } from "./embracon-group-model.mjs";
 import { isConvertPortal } from "./embracon-portal-state.mjs";
 const SIM="https://www.convertmais.com.br/AdminConvertMais/ConvertMaisWeb/simulacao/";
 const clean=s=>String(s??"").replace(/\s+/g," ").trim();
@@ -43,57 +43,120 @@ async function traceStep(trace,name,fn){
   try{const result=await fn();await trace(name,"done");return result;}
   catch(error){await trace(name,"error",{error:safeError(error)});throw error;}
 }
-async function selectOption(page,placeholder,wanted,{singleFallback=false}={}){
-  const targetNorm=norm(wanted),placeholderNorm=norm(placeholder);
-  const started=Date.now(),deadline=started+22000;
-  let opened=false,singleSince=0,singleValue=null,optionCount=0;
-  while(Date.now()<deadline){
-    assertRoute(page,/\/simulacao\/?$/i);
-    let native=false;
-    for(const select of await page.locator("select").all()){
-      if(!await select.isVisible().catch(()=>false)) continue;
-      const options=await select.locator("option").evaluateAll(els=>els.map(e=>({label:e.textContent,value:e.value,disabled:e.disabled})));
-      if(!options.some(o=>norm(o.label)===placeholderNorm)) continue;
-      native=true;
-      const available=options.filter(o=>!o.disabled&&norm(o.label)!==placeholderNorm&&norm(o.label)&&o.value);
-      optionCount=available.length;
-      const choice=available.find(o=>norm(o.label)===targetNorm);
-      if(await select.isEnabled()){
-        if(choice){await select.selectOption(choice.value,{timeout:5000});return choice.label.trim();}
-        // A uniquely available list can be used for discovery; never guess between multiple lists.
-        if(singleFallback&&available.length===1){
-          if(singleValue!==available[0].value){singleSince=Date.now();singleValue=available[0].value;}
-          if(Date.now()-singleSince>=2500&&Date.now()-started>=4000){
-            await select.selectOption(available[0].value,{timeout:5000});
-            return available[0].label.trim();
-          }
-        }else{singleValue=null;singleSince=0;}
+async function nativeOptionControl(page,placeholder,wanted){
+  const candidates=[];
+  for(const select of await page.locator("select").all()){
+    const options=await select.locator("option").evaluateAll(els=>els.map(e=>({label:e.textContent,value:e.value,disabled:e.disabled,selected:e.selected})));
+    const state=commercialOptionState(options,placeholder,wanted);
+    if(state.recognized)candidates.push({select,state,visible:await select.isVisible().catch(()=>false)});
+  }
+  // Hidden native selects can be the authoritative value of an enhanced dropdown.
+  // Prefer one visible control, otherwise one uniquely identified hidden control.
+  const shown=candidates.filter(x=>x.visible);
+  if(shown.length===1)return shown[0];
+  if(!shown.length&&candidates.length===1)return candidates[0];
+  return null;
+}
+async function openOptionPanel(page,select){
+  const ancestors=select.locator("xpath=ancestor::*");
+  for(let i=await ancestors.count()-1;i>=0;i--){
+    const p=ancestors.nth(i);
+    if(await p.getByText(exact("Encontrar Grupo")).count())break;
+    const header=p.locator("span.header-title");
+    if(await header.count()===1&&await header.isVisible()){
+      // Only expand a panel if its control and any associated visual widget are hidden.
+      if(!await select.isVisible()&&!await visible(p.locator('[role="combobox"],.select2-selection,.chosen-single,.bootstrap-select button'))) {
+        await header.click({timeout:5000});await settle(page);
       }
       break;
     }
-    if(!native){
+  }
+}
+async function selectedOption(page,placeholder,wanted){
+  const native=await nativeOptionControl(page,placeholder,wanted);
+  if(native)return native.state.selected;
+  // In a custom-only control, accept a visible selected label, not an open option.
+  const candidates=page.getByText(exact(wanted));
+  for(const el of await candidates.all()){
+    if(!await el.isVisible().catch(()=>false))continue;
+    const selected=await el.evaluate(e=>!e.closest('[role="option"],[role="listbox"],option,.select2-results,.dropdown-menu')&&
+      !!e.closest('[role="combobox"],.select2-selection,.chosen-single,.bootstrap-select,.form-control'));
+    if(selected)return true;
+  }
+  return false;
+}
+async function selectOption(page,placeholder,wanted,{trace=noopTrace,reselect=false,timeout=22000}={}){
+  const targetNorm=norm(wanted),started=Date.now(),deadline=started+timeout;
+  let opened=false,expanded=false,optionCount=0,controlSeen=false;
+  while(Date.now()<deadline){
+    assertRoute(page,FORM_ROUTE);
+    await checkConnection(page);
+    const native=await nativeOptionControl(page,placeholder,wanted);
+    if(native){
+      controlSeen=true;optionCount=native.state.availableCount;
+      if(native.state.selected&&!reselect){
+        await trace("opcao_confirmada","done",{control:placeholder,method:native.visible?"native_visible":"native_hidden",count:optionCount});
+        return wanted;
+      }
+      if(!native.visible&&!expanded){
+        expanded=true;await openOptionPanel(page,native.select);
+        continue;
+      }
+      if(native.state.choice&&await native.select.isEnabled()){
+        // Playwright selects the actual native option and dispatches input/change,
+        // including enhanced controls where the native select is visually hidden.
+        await native.select.selectOption({value:native.state.choice.value},{timeout:5000,force:!native.visible});
+        await settle(page);
+        if(await selectedOption(page,placeholder,wanted)){
+          await trace("opcao_confirmada","done",{control:placeholder,method:native.visible?"native_select":"enhanced_native_select",count:optionCount});
+          return wanted;
+        }
+      }
+    }else{
+      if(!reselect&&await selectedOption(page,placeholder,wanted))return wanted;
       if(!opened){
         const control=await visible(page.getByRole("combobox",{name:exact(placeholder)}).or(page.getByText(exact(placeholder))));
         if(control&&await control.isEnabled().catch(()=>false)){
+          controlSeen=true;
           await control.click({timeout:1500}).then(()=>{opened=true;}).catch(()=>null);
         }
       }
       if(opened){
-        const choice=await visible(page.getByRole("option",{name:exact(wanted)}).or(page.getByText(exact(wanted))));
-        if(choice){await choice.click({timeout:5000});return wanted;}
-        const list=page.locator('[role="option"],li,option,button,a,span,div');
-        const matches=await list.evaluateAll((els,n)=>els.map((e,i)=>({i,t:(e.innerText||e.textContent||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/\s+/g," ").trim().toUpperCase()})).filter(e=>e.t===n).map(e=>e.i),targetNorm);
-        for(const i of matches){const el=list.nth(i);if(await el.isVisible()){await el.click({timeout:5000});return wanted;}}
-        // Retry opening if a disabled custom dropdown ignored the first click.
-        if(Date.now()-started>3000&&Date.now()%2000<300){
-          const control=await visible(page.getByText(exact(placeholder)));
-          if(control&&await control.getAttribute("aria-expanded")==="false") opened=false;
+        const choice=await visible(page.getByRole("option",{name:exact(wanted)}).or(page.locator('[role="listbox"],.select2-results,.dropdown-menu').getByText(exact(wanted))));
+        // Legacy custom list may expose exact text without an ARIA role.
+        const fallback=choice||await visible(page.getByText(exact(wanted)));
+        if(fallback){
+          await fallback.click({timeout:5000});await settle(page);
+          if(await selectedOption(page,placeholder,wanted)){
+            await trace("opcao_confirmada","done",{control:placeholder,method:"custom_dropdown"});
+            return wanted;
+          }
+          opened=false;
         }
+        const control=await visible(page.getByText(exact(placeholder)));
+        if(control&&await control.getAttribute("aria-expanded")==="false")opened=false;
       }
     }
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(350);
   }
+  await trace("opcao_nao_confirmada","error",{control:placeholder,count:optionCount,controlSeen});
   throw Error("Opção não encontrada: "+wanted+" (opções nativas disponíveis: "+optionCount+")");
+}
+async function ensureConfiguration(page,cfg,priceList,trace=noopTrace){
+  assertRoute(page,FORM_ROUTE);
+  await traceStep(trace,"confirmar_ou_restaurar_tabela",()=>selectOption(page,"Selecione uma tabela",cfg.table,{trace}));
+  try{
+    await traceStep(trace,"confirmar_ou_restaurar_lista",()=>selectOption(page,"Selecione uma lista de preço",priceList,{trace,timeout:15000}));
+  }catch(error){
+    if(/^Falha de conexão Convert\+/.test(String(error?.message||"")))throw error;
+    // Reload dependent price options once by reselecting the SAME commercial table.
+    await traceStep(trace,"recarregar_listas_da_tabela",()=>selectOption(page,"Selecione uma tabela",cfg.table,{trace,reselect:true}));
+    await traceStep(trace,"restaurar_lista_apos_recarga",()=>selectOption(page,"Selecione uma lista de preço",priceList,{trace}));
+  }
+  await traceStep(trace,"validar_configuracao_comercial",async()=>{
+    if(!await selectedOption(page,"Selecione uma tabela",cfg.table))throw Error("Configuração da simulação não preservada: tabela comercial.");
+    if(!await selectedOption(page,"Selecione uma lista de preço",priceList))throw Error("Configuração da simulação não preservada: lista de preços.");
+  });
 }
 async function settle(page){
   await page.waitForLoadState("domcontentloaded").catch(()=>null);
@@ -277,14 +340,6 @@ async function setCreditMinimum(page,target,trace=noopTrace){
  // not an exact pathname alone; no login or unrelated Convert+ route is accepted.
 const FORM_ROUTE=/\/simulacao(?:\/(?!condicoes(?:\/|$))[^/]+)*\/?$/i;
 const PLANS_ROUTE=/\/simulacao\/condicoes\/?$/i;
-async function selectedOption(page,placeholder,wanted){
-  for(const select of await page.locator("select").all()){
-    if(!await select.isVisible().catch(()=>false))continue;
-    const state=await select.evaluate(el=>({options:[...el.options].map(o=>o.textContent),selected:el.selectedOptions[0]?.textContent??""}));
-    if(state.options.some(x=>norm(x)===norm(placeholder)))return norm(state.selected)===norm(wanted);
-  }
-  return !!await visible(page.getByText(exact(wanted)));
-}
 async function screenMatches(page,route,heading){
   if(!isConvertPortal(page.url())||!route.test(new URL(page.url()).pathname))return false;
   if(!await visible(page.getByText(exact(heading))))return false;
@@ -350,6 +405,10 @@ async function searchConfigured(page,cfg,priceList,target=null,trace=noopTrace){
     if(!ok)throw Error("Crédito inicial não confirmado após seleção do prazo.");
   }
   await checkConnection(page);
+  await traceStep(trace,"confirmar_configuracao_antes_da_busca",async()=>{
+    if(!await selectedOption(page,"Selecione uma tabela",cfg.table)||!await selectedOption(page,"Selecione uma lista de preço",priceList))
+      throw Error("Configuração da simulação não preservada antes da busca.");
+  });
   await traceStep(trace,"acionar_encontrar_grupo",()=>clickText(page,"Encontrar Grupo"));
   await traceStep(trace,"aguardar_planos",async()=>{
     if(!await waitScreen(page,PLANS_ROUTE,"Planos encontrados",25000))throw Error("Nenhum plano: tela de resultados não confirmada.");
@@ -358,26 +417,20 @@ async function searchConfigured(page,cfg,priceList,target=null,trace=noopTrace){
   if(plans.some(p=>p.term!==cfg.term))throw Error("Prazo incorreto na busca: esperado "+cfg.term+" meses.");
   return {priceList,creditFilter,plans,window:creditWindow(plans,cfg.term)};
 }
-async function openSearch(page,cfg,trace=noopTrace){
-  await page.goto(SIM,{waitUntil:"domcontentloaded",timeout:35000});
-  await page.getByText(exact("Bem desejado")).first().waitFor({timeout:25000});
-  assertRoute(page,FORM_ROUTE);
+async function openSearch(page,cfg,trace=noopTrace,target=null){
+  await traceStep(trace,"abrir_formulario_novo",async()=>{
+    await page.goto(SIM,{waitUntil:"domcontentloaded",timeout:35000});
+    await page.getByText(exact("Bem desejado")).first().waitFor({timeout:25000});
+    assertRoute(page,FORM_ROUTE);
+  });
   await traceStep(trace,"selecionar_segmento",()=>clickText(page,cfg.label));
-  await traceStep(trace,"selecionar_tabela",()=>selectOption(page,"Selecione uma tabela",cfg.table));
-  await settle(page);
-  const priceList=await traceStep(trace,"selecionar_lista_precos",()=>selectOption(page,"Selecione uma lista de preço","Tabelas Nacionais",{singleFallback:true}));
-  await settle(page);
-  return searchConfigured(page,cfg,priceList,null,trace);
+  const priceList=commercialPriceList(cfg.segment);
+  await ensureConfiguration(page,cfg,priceList,trace);
+  return searchConfigured(page,cfg,priceList,target,trace);
 }
 async function refineSearch(page,cfg,listing,target,trace=noopTrace){
-  // Navigate back to the same form; no goto, no fresh table/list selection.
   await traceStep(trace,"retornar_formulario",()=>returnScreen(page,FORM_ROUTE,"Bem desejado",trace));
-  await traceStep(trace,"confirmar_tabela_e_lista",async()=>{
-    if(!await selectedOption(page,"Selecione uma tabela",cfg.table))
-      throw Error("Configuração da simulação não preservada: tabela comercial.");
-    if(!await selectedOption(page,"Selecione uma lista de preço",listing.priceList))
-      throw Error("Configuração da simulação não preservada: lista de preços.");
-  });
+  await ensureConfiguration(page,cfg,listing.priceList,trace);
   return searchConfigured(page,cfg,listing.priceList,target,trace);
 }
 async function planCards(page) {
@@ -537,7 +590,7 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
       const key=JSON.stringify(item);
       if(!record.observacoes.some(o=>JSON.stringify(o)===key))record.observacoes.push(item);
     }
-    report={version:4,source:"convert+",strategy:"targeted_credit_single_term_return_and_refine",bid_rules_source:"consulmax_segment_policy",prazo_maximo_source:"newcon_pending",generated_at:new Date().toISOString(),coverage_validated:false,complete:segments.length===SEGMENTS.length&&segments.every(s=>s.status==="complete"),segments,identified_groups:[...byNumber.values()].sort((a,b)=>a.grupo.localeCompare(b.grupo)),groups:consolidate(observations)};
+    report={version:6,source:"convert+",strategy:"verified_commercial_restore_and_targeted_recovery",bid_rules_source:"consulmax_segment_policy",prazo_maximo_source:"newcon_pending",generated_at:new Date().toISOString(),coverage_validated:false,complete:segments.length===SEGMENTS.length&&segments.every(s=>s.status==="complete"),segments,identified_groups:[...byNumber.values()].sort((a,b)=>a.grupo.localeCompare(b.grupo)),groups:consolidate(observations)};
     await fs.writeFile(output+".tmp",JSON.stringify(report,null,2));await fs.rename(output+".tmp",output);
   }
   for(const cfg of SEGMENTS){
@@ -548,25 +601,32 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
       const q={credit_requested:target,term:cfg.term,status:"running",attempts:0,connection_retries:0};seg.queries.push(q);
       for(let attempt=1;attempt<=3;attempt++){
       q.attempts=attempt;
+      const trace=async(step,status,details={})=>{
+        (q.trace??=[]).push({step,status,attempt,route:routeKind(page),...details});
+        await save();
+        if(status==="running")await onProgress(cfg.label+" · "+step.replace(/_/g," "));
+      };
       try{
         await checkConnection(page);
         if(Date.now()>deadline)throw Error("Limite de tempo de varredura.");
         await onProgress(cfg.label+" · "+cfg.term+" meses · "+(target===null?"crédito único":"R$ "+target.toLocaleString("pt-BR"))+" · "+consolidate(observations).length+" grupos completos");
         seg.stage="seleção de tabela, prazo único e crédito";
         if(!listing){
-          listing=await openSearch(page,cfg);
+          // On recovery start with the exact target instead of another capped broad search.
+          const directTarget=(attempt>1||target!==cfg.credits[0])?target:null;
+          listing=await openSearch(page,cfg,trace,directTarget);
           seg.price_list=listing.priceList;seg.plans=listing.plans.length;
+          if(directTarget!==null){q.credit_filter=listing.creditFilter;q.refined_window=listing.window;}
+        }
+        if(listing.creditFilter?.outside){
+          if(cfg.optionalCredits?.includes(target)){q.status="optional_unavailable";listing=null;await save();break;}
+          throw Error("Nenhum plano: crédito fora dos limites disponíveis.");
         }
         let plan=pickCreditPlan(listing.plans,cfg.term,target);
         if(!plan&&target!==null){
           // Search results can be capped. Do not declare a credit missing until a targeted search.
           q.previous_window=listing.window??creditWindow(listing.plans,cfg.term);
           seg.stage="retornar à simulação e ajustar crédito inicial";
-          const trace=async(step,status,details={})=>{
-            (q.trace??=[]).push({step,status,route:routeKind(page),...details});
-            await save();
-            if(status==="running")await onProgress(cfg.label+" · "+step.replace(/_/g," "));
-          };
           listing=await refineSearch(page,cfg,listing,target,trace);
           seg.price_list=listing.priceList;
           q.credit_filter=listing.creditFilter;
@@ -597,20 +657,28 @@ export async function scanConvertGroups(page,{dataDir,onProgress,deadline=Date.n
         await save();
         // Reuse the listing for the next target if browser history restores it reliably.
         if(target!==cfg.credits.at(-1)){
-          await returnScreen(page,PLANS_ROUTE,"Planos encontrados").then(async()=>{
-            const plans=await scanPageScroll(page,()=>planCards(page));
+          try{
+            await traceStep(trace,"retornar_lista_para_proximo_credito",()=>returnScreen(page,PLANS_ROUTE,"Planos encontrados",trace));
+            const plans=await traceStep(trace,"reler_lista_para_proximo_credito",()=>scanPageScroll(page,()=>planCards(page)));
             listing={...listing,plans,window:creditWindow(plans,cfg.term)};
-          }).catch(()=>{listing=null;});
+          }catch(error){
+            q.return_error=safeError(error);
+            listing=null;
+            await trace("recuperar_proximo_credito_em_novo_formulario","pending",{error:q.return_error});
+          }
         }
         break;
       }catch(error){
         let connection=/^Falha de conexão Convert\+/.test(String(error?.message||""));
         try{if(await dismissConnectionAlert(page))connection=true;}catch{connection=true;}
         listing=null;
-        if(connection&&attempt<3&&Date.now()<deadline){
-          q.connection_retries++;
-          await onProgress(cfg.label+" · falha de conexão · nova tentativa "+(attempt+1)+"/3");
-          await save();
+        const reason=connection?"Falha de conexão Convert+: consulta não confirmada.":safeError(error);
+        (q.attempt_errors??=[]).push({attempt,error:reason,stage:seg.stage});
+        const recoverable=connection||/^(Opção não encontrada|Configuração da simulação não preservada|Retorno à simulação não confirmado|Controle ausente|Tempo limite de navegação|Falha de navegação|Crédito inicial não confirmado)/.test(reason);
+        if(recoverable&&attempt<3&&Date.now()<deadline){
+          if(connection)q.connection_retries++;
+          await trace("nova_tentativa_formulario_novo","pending",{error:reason});
+          await onProgress(cfg.label+" · recuperação da consulta · tentativa "+(attempt+1)+"/3");
           await page.waitForTimeout(attempt*2000);
           continue;
         }

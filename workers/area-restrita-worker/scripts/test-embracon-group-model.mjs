@@ -36,3 +36,12 @@ assert.deepEqual(creditInputVariants(1200000),["1.200.000,00","1200000","1200000
 assert.deepEqual(creditWindow([{term:36,credit:"R$ 100.000,00"},{term:36,credit:"R$ 590.000,00"},{term:60,credit:"R$ 2.000.000,00"}],36),{min:100000,max:590000,count:2});
 assert.equal(creditWindow([],36),null);
 console.log("Convert+: formatação monetária e limites da listagem por prazo aprovados.");
+
+import {confirmedCreditRange} from "../src/embracon-group-model.mjs";
+const manualRange={min:600000,max:2000000,sliderMin:600000,sliderMax:2000000};
+assert.equal(confirmedCreditRange(manualRange,600000,2000000),true);
+assert.equal(confirmedCreditRange({...manualRange,sliderMin:460000},600000,2000000),false);
+assert.equal(confirmedCreditRange({...manualRange,sliderMax:1900000},600000,2000000),false);
+assert.equal(confirmedCreditRange({...manualRange,min:460000},600000,2000000),false);
+assert.equal(confirmedCreditRange(null,600000,2000000),false);
+console.log("Convert+: confirmação cruzada dos campos e do noUiSlider aprovada.");

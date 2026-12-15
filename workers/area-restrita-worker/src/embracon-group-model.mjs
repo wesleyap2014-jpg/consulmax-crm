@@ -16,6 +16,11 @@ export function creditNumber(value){
   return Number(s.replace(/\./g,"").replace(",","."));
 }
 // Monetary inputs in the Convert+ UI use Brazilian formatting.
+// Convert+ exposes formatted monetary fields and numeric noUiSlider ARIA values.
+export function confirmedCreditRange(snapshot,target,maximum){
+  return !!snapshot && snapshot.min===target && snapshot.max===maximum &&
+    snapshot.sliderMin===target && snapshot.sliderMax===maximum;
+}
 export function creditInputVariants(target){
   if(!Number.isSafeInteger(target)||target<=0)throw Error("Crédito inválido.");
   const formatted=target.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});

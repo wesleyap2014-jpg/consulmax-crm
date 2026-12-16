@@ -9,11 +9,27 @@ export default function Piloto({ v }: { v: any }) {
   const [error, warn] = useState(""),
     [busy, wait] = useState(false),
     [report, finish] = useState<any>(null);
+  const resume =
+    session?.etapa >= 0 &&
+    session.etapa < roteiro.length &&
+    [
+      "Em entrevista",
+      "Adiado",
+      "Expirado",
+      "Erro de envio",
+      "Falha na retomada",
+    ].includes(session.fase);
   async function request(action: string) {
     if (
       action === "template" &&
       !confirm(
-        "Enviar agora o modelo de abertura pelo WhatsApp para +" + number + "?",
+        (resume
+          ? "Reenviar o modelo e retomar a pergunta " +
+            (session.etapa + 1) +
+            " para +"
+          : "Enviar agora o modelo de abertura pelo WhatsApp para +") +
+          number +
+          "?",
       )
     )
       return;
@@ -66,6 +82,7 @@ export default function Piloto({ v }: { v: any }) {
       }
       if (action === "code" || action === "template") finish(null);
       set(result.session);
+      window.dispatchEvent(new Event("max-piloto-atualizado"));
       if (result.session?.relatorio) finish(result.session.relatorio);
       phone(result.telefone);
       if (action === "check") status(result.modelo || "INDISPONÍVEL");
@@ -136,6 +153,15 @@ export default function Piloto({ v }: { v: any }) {
         >
           Atualizar
         </button>
+        {session?.ativo && resume && !session.reabertura_em && (
+          <button
+            className={button}
+            disabled={busy || model !== "APPROVED" || session.fila?.length > 0}
+            onClick={() => request("template")}
+          >
+            Reenviar modelo e retomar
+          </button>
+        )}
         {session?.ativo ? (
           <button
             className={button}
@@ -148,7 +174,7 @@ export default function Piloto({ v }: { v: any }) {
           <>
             <button
               className={button}
-              disabled={busy || !number}
+              disabled={busy || !number || resume}
               onClick={() => request("code")}
             >
               Ativar por código
@@ -158,7 +184,9 @@ export default function Piloto({ v }: { v: any }) {
               disabled={busy || model !== "APPROVED"}
               onClick={() => request("template")}
             >
-              Enviar modelo pelo WhatsApp
+              {resume
+                ? "Reenviar modelo e retomar"
+                : "Enviar modelo pelo WhatsApp"}
             </button>
           </>
         )}
@@ -220,6 +248,18 @@ export default function Piloto({ v }: { v: any }) {
               {new Date(session.retorno_em).toLocaleString("pt-BR")}
             </p>
           )}
+          {session.contatos?.length > 0 && (
+            <details>
+              <summary>
+                Tentativas de contato · {session.contatos.length}
+              </summary>
+              {session.contatos.map((c: any, i: number) => (
+                <p key={c.id}>
+                  {i + 1}ª · {c.tipo} · {new Date(c.em).toLocaleString("pt-BR")}
+                </p>
+              ))}
+            </details>
+          )}
           {session.aviso && <p>{session.aviso}</p>}
           <details>
             <summary>
@@ -230,6 +270,16 @@ export default function Piloto({ v }: { v: any }) {
                 <div className="py-2 border-b" key={i}>
                   <b>{r.pergunta}</b>
                   <p>{r.texto}</p>
+                  {r.interpretacao && (
+                    <p className="text-xs">
+                      {r.interpretacao.valor === "revisar"
+                        ? "Revisão necessária"
+                        : "Interpretação do MAX · " +
+                          r.interpretacao.valor +
+                          " · " +
+                          r.interpretacao.evidencia}
+                    </p>
+                  )}
                   {r.audio && <small>Áudio transcrito </small>}
                   {r.fragmentos > 1 && (
                     <small>{r.fragmentos} mensagens agrupadas</small>

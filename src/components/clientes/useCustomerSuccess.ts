@@ -50,6 +50,10 @@ async function requestCustomerSuccessReport(
 export function useCustomerSuccess() {
   const [adminLab, setAdminLab] = useState(false);
   const [items, setItems] = useState<WorkItem[]>([]);
+  const [pilot, setPilot] = useState<any>(null);
+  const pilotId = items.find(
+    (i) => i.venda.negociacao === "15023d55-7f51-410d-985a-b2352089a705",
+  )?.venda.id;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [active, setActive] = useState<WorkItem | null>(null);
@@ -90,16 +94,20 @@ export function useCustomerSuccess() {
   }, []);
   useEffect(() => {
     if (
-      !active ||
+      !pilotId ||
       !adminLab ||
       saving ||
       userId !== "22db241f-19d7-429f-a692-fe73b4929b60" ||
-      active.venda.negociacao !== "15023d55-7f51-410d-985a-b2352089a705"
+      (active && active.venda.id !== pilotId)
     )
       return;
     let closed = false,
       timer: ReturnType<typeof setTimeout> | undefined;
+    let running = false;
     async function sync() {
+      if (running || closed) return;
+      running = true;
+      clearTimeout(timer);
       try {
         const token = (await supabase.auth.getSession()).data.session
           ?.access_token;
@@ -110,30 +118,39 @@ export function useCustomerSuccess() {
             "Content-Type": "application/json",
             Authorization: "Bearer " + token,
           },
-          body: JSON.stringify({ action: "poll", venda_id: active?.venda.id }),
+          body: JSON.stringify({ action: "poll", venda_id: pilotId }),
         });
         if (!r.ok) throw Error();
         const { session: s } = await r.json();
         if (closed || !s) return;
-        setForm((old) => {
-          if (!old) return old;
-          const next: any = { ...old };
-          const previous = (old as any).maxDraft;
-          if (previous && previous.id !== s.id) return old;
-          for (const [key, value] of Object.entries(s.campos || {})) {
-            if (
-              previous && key in previous.campos
-                ? next[key] === previous.campos[key]
-                : next[key] == null || next[key] === ""
-            )
-              next[key] = value;
-          }
-          Object.defineProperty(next, "maxDraft", {
-            value: { id: s.id, campos: s.campos },
-            enumerable: false,
+        setPilot(s);
+        if (active)
+          setForm((old) => {
+            if (!old) return old;
+            const next: any = { ...old };
+            const previous = (old as any).maxDraft;
+            if (previous && previous.id !== s.id) return old;
+            for (const [key, value] of Object.entries(s.campos || {})) {
+              if (
+                previous && key in previous.campos
+                  ? next[key] === previous.campos[key]
+                  : next[key] == null ||
+                    next[key] === "" ||
+                    (key === "tentativas" && next[key] === 0) ||
+                    (key === "status" &&
+                      ["pendente", "agendado", "em_validacao"].includes(
+                        next[key],
+                      ) &&
+                      next[key] === active.cs.status)
+              )
+                next[key] = value;
+            }
+            Object.defineProperty(next, "maxDraft", {
+              value: { id: s.id, campos: s.campos },
+              enumerable: false,
+            });
+            return next;
           });
-          return next;
-        });
         if (s.ativo || ["Gerando", "Pendente"].includes(s.auditoria))
           timer = setTimeout(sync, 6000);
       } catch {
@@ -141,15 +158,24 @@ export function useCustomerSuccess() {
           console.warn("Falha ao sincronizar respostas do piloto MAX");
           timer = setTimeout(sync, 15000);
         }
+      } finally {
+        running = false;
       }
     }
+    const refresh = () => {
+      clearTimeout(timer);
+      void sync();
+    };
+    window.addEventListener("max-piloto-atualizado", refresh);
     void sync();
     return () => {
+      window.removeEventListener("max-piloto-atualizado", refresh);
       closed = true;
       clearTimeout(timer);
     };
-  }, [active?.venda.id, adminLab, saving, userId]);
+  }, [pilotId, active?.venda.id, adminLab, saving, userId]);
   function open(i: WorkItem) {
+    if ((i as any).baseCS) i = { ...i, cs: (i as any).baseCS };
     setActive({
       ...i,
       maxPiloto:
@@ -315,7 +341,25 @@ export function useCustomerSuccess() {
 
   return {
     adminLab,
-    items,
+    items: items.map((i) =>
+      i.venda.id === pilotId &&
+      pilot?.campos?.status &&
+      adminLab &&
+      !isCustomerSuccessFinishedStatus(i.cs.status)
+        ? {
+            ...i,
+            cs: {
+              ...i.cs,
+              status: pilot.campos.status,
+              tentativas: Math.max(
+                i.cs.tentativas || 0,
+                pilot.campos.tentativas || 0,
+              ),
+            },
+            baseCS: i.cs,
+          }
+        : i,
+    ),
     loading,
     saving,
     active,

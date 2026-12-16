@@ -1,4 +1,4 @@
-import { preencher, complemento } from "./maxFields.js";
+import { preencher, complemento, interpretar } from "./maxFields.js";
 import { retorno } from "./maxCalendar.js";
 import { laboratorio } from "./maxAudit.js";
 import { createHash, randomInt } from "node:crypto";
@@ -200,6 +200,16 @@ async function getScope(db: any, id: string) {
     return null;
   return { phone, lead: v.lead_id };
 }
+function tentativa(s: any, id: string, tipo: string) {
+  const em = new Date().toISOString();
+  const contatos = [...(s.contatos || []), { id, em, tipo, etapa: s.etapa }];
+  const retorno_em = retorno(em);
+  return {
+    contatos,
+    retorno_em,
+    campos: preencher({ ...s, contatos, retorno_em }),
+  };
+}
 export async function manage(db: any, uid: string, body: any) {
   if (uid !== owner) throw Error("Piloto restrito ao responsável pelo teste.");
   const { data: u } = await db
@@ -244,27 +254,74 @@ export async function manage(db: any, uid: string, body: any) {
     session = stopped.data;
   }
   if (action === "code" || action === "template") {
-    if (session?.ativo) throw Error("Já há um teste em andamento.");
+    const manual =
+      session?.ativo &&
+      action === "template" &&
+      body.id === session.id &&
+      session.etapa >= 0 &&
+      session.etapa < 21 &&
+      session.fase === "Em entrevista" &&
+      !session.fila.length &&
+      !session.reabertura_em;
+    if (session?.ativo && !manual) throw Error("Já há um teste em andamento.");
     if (action === "template" && template?.status !== "APPROVED")
       throw Error("Aguarde a aprovação do modelo pela Meta.");
     if (!(await permitted(db, phone)))
       throw Error("Envio bloqueado. Confira as preferências do contato.");
-    const inserted = await db
-      .from(table)
-      .insert({
-        expira_em: new Date(
-          Date.now() + (action === "code" ? 2 : 48) * 3600000,
-        ).toISOString(),
-        operador: uid,
-        venda_id,
-        fase: action === "code" ? "Aguardando código" : "Enviando modelo",
-        codigo: action === "code" ? "MAX " + randomInt(100000, 1000000) : null,
-      })
-      .select("*")
-      .single();
-    if (inserted.error)
-      throw Error("Não foi possível iniciar. Atualize o painel.");
-    session = inserted.data;
+    const resume =
+      manual ||
+      (session &&
+        session.etapa >= 0 &&
+        session.etapa < roteiro.length &&
+        session.registros.length > 0 &&
+        ["Adiado", "Expirado", "Erro de envio", "Falha na retomada"].includes(
+          session.fase,
+        ));
+    if (resume) {
+      if (action !== "template" || body.id !== session.id)
+        throw Error("Use o modelo para continuar a entrevista pendente.");
+      const { data: next, error } = await db
+        .from(table)
+        .update({
+          ativo: true,
+          versao: session.versao + 1,
+          expira_em: new Date(Date.now() + 86400000).toISOString(),
+          fase: "Enviando modelo",
+          reabertura_em: now,
+          lembrado_em: null,
+          auditoria: null,
+          relatorio: null,
+          revisar_em: null,
+          tentativas: 0,
+          aviso: null,
+        })
+        .eq("id", session.id)
+        .eq("ativo", session.ativo)
+        .eq("lote_seq", session.lote_seq)
+        .eq("versao", session.versao)
+        .select("*")
+        .maybeSingle();
+      if (!next || error) throw Error("Atualize o painel antes de reenviar.");
+      session = next;
+    } else {
+      const inserted = await db
+        .from(table)
+        .insert({
+          expira_em: new Date(
+            Date.now() + (action === "code" ? 2 : 48) * 3600000,
+          ).toISOString(),
+          operador: uid,
+          venda_id,
+          fase: action === "code" ? "Aguardando código" : "Enviando modelo",
+          codigo:
+            action === "code" ? "MAX " + randomInt(100000, 1000000) : null,
+        })
+        .select("*")
+        .single();
+      if (inserted.error)
+        throw Error("Não foi possível iniciar. Atualize o painel.");
+      session = inserted.data;
+    }
     if (action === "template") {
       try {
         const { data: contact } = await db
@@ -308,13 +365,14 @@ export async function manage(db: any, uid: string, body: any) {
           opening,
         );
         session = await change(db, session, {
+          ...tentativa(session, mid, resume ? "Retomada" : "Abertura"),
           fase: "Aguardando aceite",
           abertura_id: mid,
         });
       } catch (e: any) {
         session = await change(db, session, {
           ativo: false,
-          fase: "Falha na abertura",
+          fase: resume ? "Falha na retomada" : "Falha na abertura",
           aviso: e.message,
         });
       }
@@ -402,7 +460,7 @@ export async function inboundPilot(
   if (s.codigo && t !== clean(s.codigo) && t !== "encerrar teste") return false;
 
   if (
-    s.etapa < 0 &&
+    (s.etapa < 0 || s.reabertura_em) &&
     s.abertura_id &&
     message.context?.id &&
     message.context.id !== s.abertura_id
@@ -554,7 +612,7 @@ async function drain(db: any, id: string) {
         : "Obrigado pelo seu tempo! Encerramos este teste.",
     ];
   } else if (s.reabertura_em) {
-    if (accept) replies = [roteiro[s.etapa]];
+    if (accept) replies = [s.etapa < 0 ? roteiro[0] : roteiro[s.etapa]];
     else {
       const r = registrar(-1, text);
       if (r.tipo === "parar") {
@@ -614,6 +672,10 @@ async function drain(db: any, id: string) {
       },
     ];
   }
+  if (records.length > s.registros.length) {
+    const last = records.at(-1);
+    last.interpretacao = await interpretar(last, s.registros);
+  }
   if (records.length >= 120) terminal = "Limite do teste";
   const claimed = await change(db, s, {
     fila: [],
@@ -622,7 +684,7 @@ async function drain(db: any, id: string) {
     fase: "Respondendo",
     recebidos: [...s.recebidos, ...parts.map((p: any) => p.id)],
     registros: records,
-    campos: preencher({ ...s, registros: records }),
+    campos: preencher({ ...s, etapa, registros: records }),
     ...(terminal && records.length > 1
       ? { auditoria: "Pendente", revisar_em: new Date().toISOString() }
       : {}),
@@ -652,11 +714,15 @@ async function drain(db: any, id: string) {
     await change(db, claimed, {
       fase: terminal || (etapa < 0 ? "Aguardando aceite" : "Em entrevista"),
       ativo: !terminal,
+
       campos: preencher({
         ...claimed,
         aviso,
         google_em: invite ? new Date().toISOString() : null,
       }),
+      ...(s.codigo && !terminal
+        ? tentativa(claimed, parts[0].id, "Código")
+        : {}),
       ...(terminal === "Adiado"
         ? { retorno_em: retorno(claimed.ultima_em) }
         : {}),
@@ -754,6 +820,7 @@ export async function maintain(db: any) {
   const base = s.ultima_em || s.criado_em;
   if (
     !s.retorno_id &&
+    !s.contatos?.length &&
     !s.codigo &&
     !s.fila.length &&
     ["Em entrevista", "Aguardando aceite"].includes(s.fase) &&
@@ -802,7 +869,7 @@ export async function maintain(db: any) {
     });
     if (!locked) return;
     try {
-      await outbound(
+      const mid = await outbound(
         db,
         locked,
         s.destino,
@@ -812,10 +879,19 @@ export async function maintain(db: any) {
           ?.text?.replace("{{nome_cliente}}", "Wesley") || abertura,
         opening,
       );
+      await change(db, locked, {
+        ...tentativa(locked, mid, "Retomada"),
+        abertura_id: mid,
+      });
     } catch {
       await db
         .from(table)
-        .update({ aviso: "Reabertura não confirmada pela Meta." })
+        .update({
+          aviso: "Reabertura não confirmada pela Meta.",
+          reabertura_em: null,
+          fase: "Erro de envio",
+          ativo: false,
+        })
         .eq("id", s.id);
     }
     return;
@@ -823,15 +899,16 @@ export async function maintain(db: any) {
   const claimed = await change(db, s, { lembrado_em: now });
   if (!claimed) return;
   try {
-    await outbound(
+    const mid = await outbound(
       db,
       claimed,
       s.destino,
       s.conversa,
-      "Oi, Wesley! Podemos continuar de onde paramos? A pergunta que ficou pendente foi\n\n" +
+      "Oi, Wesley! Para continuar de onde paramos, responda à pergunta pendente.\n\n" +
         roteiro[s.etapa] +
         "\n\nPara interromper, escreva Encerrar teste.",
     );
+    await change(db, claimed, tentativa(claimed, mid, "Lembrete"));
   } catch {
     await db
       .from(table)

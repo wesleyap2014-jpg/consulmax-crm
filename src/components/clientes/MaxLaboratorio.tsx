@@ -1,3 +1,4 @@
+import Piloto from "./MaxWhatsAppPiloto"
 import {abertura,autorizouGoogle,roteiro,registrar,proxima,falas,fim,type Registro} from "./roteiroMax"
 import React,{useState,useRef,useEffect} from "react"
 import {supabase} from "@/lib/supabaseClient"
@@ -11,6 +12,7 @@ export default function Lab({items}:{items:WorkItem[]}){
  <label className="block text-sm">Negociação
  <select className="block border rounded-xl w-full p-3" value={id} onChange={e=>select(e.target.value)}><option value="">Selecione o cliente e a negociação…</option>
  {items.map(({venda:v,cliente,lead})=><option key={v.id} value={v.id}>{cliente?.nome||lead?.nome} · {[...new Set(v.cotas.map((c:any)=>c.simulacao?'#'+c.simulacao:c.proposta))].join(', ')} · {fmtMoney(v.valor_venda)} · {v.cotas.length} encarteirada(s)</option>)}</select></label>
+ {item?.venda.negociacao==="15023d55-7f51-410d-985a-b2352089a705"&&<Piloto key={"w"+id} v={item.venda}/>}
  {item&&<Chat key={id} v={item.venda} nome={item.cliente?.nome||item.lead?.nome||"cliente selecionado"}/>}</div>}</section>
 }
 function Chat({v,nome}:{v:any;nome:string}){

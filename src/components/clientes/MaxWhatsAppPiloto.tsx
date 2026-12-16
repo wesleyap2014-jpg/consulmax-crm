@@ -1,0 +1,224 @@
+import React, { useState, useEffect } from "react";
+import { supabase } from "@/lib/supabaseClient";
+import { roteiro } from "./roteiroMax";
+export default function Piloto({ v }: { v: any }) {
+  const [id, choose] = useState(v.id),
+    [session, set] = useState<any>(null),
+    [model, status] = useState(""),
+    [number, phone] = useState("");
+  const [error, warn] = useState(""),
+    [busy, wait] = useState(false),
+    [report, finish] = useState<any>(null);
+  async function request(action: string) {
+    if (
+      action === "template" &&
+      !confirm(
+        "Enviar agora o modelo de abertura pelo WhatsApp para +" + number + "?",
+      )
+    )
+      return;
+    if (
+      action === "code" &&
+      !confirm(
+        "Ativar o teste apenas para +" +
+          number +
+          "? A conversa começa quando você enviar o código.",
+      )
+    )
+      return;
+    if (action !== "poll") {
+      wait(true);
+      warn("");
+    }
+    try {
+      const token = (await supabase.auth.getSession()).data.session
+        ?.access_token;
+      if (!token) throw Error("Sessão expirada.");
+      const audit = action === "report";
+      const r = await fetch(
+        audit
+          ? "/api/clientes/customer-success-report"
+          : "/api/clientes/max-piloto",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(
+            audit
+              ? {
+                  venda_id: v.id,
+                  modo: "laboratorio",
+                  registros: session.registros,
+                  finalizar: true,
+                  completo: session.fase === "Concluído",
+                }
+              : { action, venda_id: id, id: session?.id },
+          ),
+        },
+      );
+      const result = await r.json();
+      if (!r.ok) throw Error(result.error || "Falha ao consultar o teste.");
+      if (audit) {
+        finish(result.relatorio);
+        return;
+      }
+      if (action === "code" || action === "template") finish(null);
+      set(result.session);
+      phone(result.telefone);
+      if (action === "check") status(result.modelo || "INDISPONÍVEL");
+      if (result.session?.ativo) choose(result.session.venda_id);
+    } catch (e: any) {
+      warn(e.message);
+    } finally {
+      if (action !== "poll") wait(false);
+    }
+  }
+  useEffect(() => {
+    void request("check");
+  }, []);
+  useEffect(() => {
+    if (!session?.ativo || busy) return;
+    const timer = setTimeout(() => void request("poll"), 6000);
+    return () => clearTimeout(timer);
+  }, [session, busy, error]);
+  const button = "rounded-lg border bg-white px-3 py-2 disabled:opacity-50";
+  return (
+    <section className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm space-y-3">
+      <h3 className="font-bold text-emerald-950">
+        WhatsApp pessoal · Piloto 949
+      </h3>
+      <p>
+        Mensagens reais para {number ? "+" + number : "o número de teste"}. Não
+        altera o Sucesso do Cliente. O aceite final envia o convite real do
+        Google.
+      </p>
+      <label className="block">
+        Venda de teste
+        <select
+          className="block rounded-lg w-full border p-2"
+          value={id}
+          disabled={busy || session?.ativo}
+          onChange={(e) => choose(e.target.value)}
+        >
+          {v.cotas.map((c: any) => (
+            <option key={c.id} value={c.id}>
+              Proposta {c.proposta} · Grupo {c.grupo} · Cota {c.cota}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div>
+        Modelo de abertura ·{" "}
+        {model === "APPROVED"
+          ? "Aprovado"
+          : model === "PENDING"
+            ? "Em análise"
+            : model || "Consultando…"}
+      </div>
+      <div className="flex gap-2 flex-wrap">
+        <button
+          className={button}
+          disabled={busy}
+          onClick={() => request("check")}
+        >
+          Atualizar
+        </button>
+        {session?.ativo ? (
+          <button
+            className={button}
+            disabled={busy}
+            onClick={() => request("stop")}
+          >
+            Interromper teste
+          </button>
+        ) : (
+          <>
+            <button
+              className={button}
+              disabled={busy || !number}
+              onClick={() => request("code")}
+            >
+              Ativar por código
+            </button>
+            <button
+              className={button}
+              disabled={busy || model !== "APPROVED"}
+              onClick={() => request("template")}
+            >
+              Enviar modelo pelo WhatsApp
+            </button>
+          </>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="text-red-800">
+          {error}
+        </p>
+      )}
+      {session && (
+        <div className="space-y-2 rounded-lg bg-white p-3">
+          <b>
+            {session.fase}{" "}
+            {session.ativo &&
+            session.etapa >= 0 &&
+            session.etapa < roteiro.length
+              ? " · Pergunta " + (session.etapa + 1) + " de " + roteiro.length
+              : ""}
+          </b>
+          {session.ativo && session.codigo && (
+            <p>
+              Do seu WhatsApp pessoal, envie <b>{session.codigo}</b> para o
+              WhatsApp da Consulmax.
+            </p>
+          )}
+          {session.ativo && (
+            <p>
+              O teste expira às{" "}
+              {new Date(session.expira_em).toLocaleTimeString("pt-BR")}. Para
+              sair, responda “Encerrar teste”. Use respostas fictícias.
+            </p>
+          )}
+          {session.aviso && <p>{session.aviso}</p>}
+          <details>
+            <summary>
+              Histórico do último teste ({session.registros.length})
+            </summary>
+            <div className="max-h-72 overflow-auto">
+              {session.registros.map((r: any, i: number) => (
+                <div className="py-2 border-b" key={i}>
+                  <b>{r.pergunta}</b>
+                  <p>{r.texto}</p>
+                  {["duvida", "ambos"].includes(r.tipo) && (
+                    <span>Retorno simulado do especialista</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
+          {!session.ativo && session.registros.length > 1 && (
+            <button
+              className={button}
+              disabled={busy}
+              onClick={() => request("report")}
+            >
+              Gerar relatório do teste
+            </button>
+          )}
+          {report && (
+            <div>
+              <b>{report.risco}</b>
+              <p>{report.resumo}</p>
+              <p>{report.evidencia}</p>
+              <p>{report.providencia}</p>
+            </div>
+          )}
+        </div>
+      )}
+      <p className="text-xs">
+        O simulador abaixo é independente do piloto pelo WhatsApp.
+      </p>
+    </section>
+  );
+}

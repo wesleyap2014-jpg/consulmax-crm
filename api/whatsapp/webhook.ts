@@ -1,3 +1,4 @@
+import { inboundPilot } from "../../server/maxPilot.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 
@@ -820,6 +821,7 @@ async function handleSingleInboundMessage(
     return;
   }
 
+  if (await inboundPilot(supabaseAdmin,message,phoneNumberId,body,conversation.id,optOut)) return;
   if (handledAsClosedRating) {
     await sendEvaluationThanks({
       conversationId: conversation.id,

@@ -1,3 +1,4 @@
+import {waitUntil} from "@vercel/functions";
 import { inboundPilot } from "../../server/maxPilot.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
@@ -821,7 +822,7 @@ async function handleSingleInboundMessage(
     return;
   }
 
-  if (await inboundPilot(supabaseAdmin,message,phoneNumberId,body,conversation.id,optOut)) return;
+  if (await inboundPilot(supabaseAdmin,message,phoneNumberId,body,conversation.id,optOut,storedMedia,waitUntil)) return;
   if (handledAsClosedRating) {
     await sendEvaluationThanks({
       conversationId: conversation.id,
@@ -985,3 +986,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   return res.status(405).json({ error: "Method not allowed" });
 }
+

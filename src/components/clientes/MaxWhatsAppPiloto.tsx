@@ -66,6 +66,7 @@ export default function Piloto({ v }: { v: any }) {
       }
       if (action === "code" || action === "template") finish(null);
       set(result.session);
+      if (result.session?.relatorio) finish(result.session.relatorio);
       phone(result.telefone);
       if (action === "check") status(result.modelo || "INDISPONÍVEL");
       if (result.session?.ativo) choose(result.session.venda_id);
@@ -79,7 +80,12 @@ export default function Piloto({ v }: { v: any }) {
     void request("check");
   }, []);
   useEffect(() => {
-    if (!session?.ativo || busy) return;
+    if (
+      (!session?.ativo &&
+        !["Gerando", "Pendente"].includes(session?.auditoria)) ||
+      busy
+    )
+      return;
     const timer = setTimeout(() => void request("poll"), 6000);
     return () => clearTimeout(timer);
   }, [session, busy, error]);
@@ -93,6 +99,11 @@ export default function Piloto({ v }: { v: any }) {
         Mensagens reais para {number ? "+" + number : "o número de teste"}. Não
         altera o Sucesso do Cliente. O aceite final envia o convite real do
         Google.
+      </p>
+      <p>
+        Respostas em até 4 segundos são agrupadas. Áudios são transcritos.
+        Pendências geram atividades de teste na sua agenda. Após o aceite, o MAX
+        pode enviar dois lembretes por pausa, em 23h e 46h.
       </p>
       <label className="block">
         Venda de teste
@@ -175,10 +186,29 @@ export default function Piloto({ v }: { v: any }) {
           )}
           {session.ativo && (
             <p>
-              O teste expira às{" "}
-              {new Date(session.expira_em).toLocaleTimeString("pt-BR")}. Para
-              sair, responda “Encerrar teste”. Use respostas fictícias.
+              O teste expira em{" "}
+              {new Date(session.expira_em).toLocaleString("pt-BR")}. Para sair,
+              responda “Encerrar teste”. Use respostas fictícias.
             </p>
+          )}
+          {session.ativo && session.ultima_em && (
+            <p>
+              {session.reabertura_em
+                ? "Aguardando novo aceite"
+                : session.lembrado_em
+                  ? "Lembrete de 23h processado."
+                  : session.etapa >= 0
+                    ? "Um lembrete após 23h sem resposta."
+                    : ""}
+            </p>
+          )}
+          {session.atividades?.map((a: any) => (
+            <p key={a.id}>
+              Agenda · {a.titulo} · {new Date(a.inicio).toLocaleString("pt-BR")}
+            </p>
+          ))}
+          {session.auditoria && (
+            <p>Relatório automático · {session.auditoria}</p>
           )}
           {session.aviso && <p>{session.aviso}</p>}
           <details>
@@ -190,22 +220,28 @@ export default function Piloto({ v }: { v: any }) {
                 <div className="py-2 border-b" key={i}>
                   <b>{r.pergunta}</b>
                   <p>{r.texto}</p>
+                  {r.audio && <small>Áudio transcrito </small>}
+                  {r.fragmentos > 1 && (
+                    <small>{r.fragmentos} mensagens agrupadas</small>
+                  )}
                   {["duvida", "ambos"].includes(r.tipo) && (
-                    <span>Retorno simulado do especialista</span>
+                    <span>Pedido de retorno</span>
                   )}
                 </div>
               ))}
             </div>
           </details>
-          {!session.ativo && session.registros.length > 1 && (
-            <button
-              className={button}
-              disabled={busy}
-              onClick={() => request("report")}
-            >
-              Gerar relatório do teste
-            </button>
-          )}
+          {!session.ativo &&
+            (!session.auditoria || session.auditoria === "Falha") &&
+            session.registros.length > 1 && (
+              <button
+                className={button}
+                disabled={busy}
+                onClick={() => request("report")}
+              >
+                Gerar relatório do teste
+              </button>
+            )}
           {report && (
             <div>
               <b>{report.risco}</b>

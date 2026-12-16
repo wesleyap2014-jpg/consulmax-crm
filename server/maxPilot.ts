@@ -1,3 +1,4 @@
+import { laboratorio } from "./maxAudit.js";
 import { createHash, randomInt } from "node:crypto";
 import {
   roteiro,
@@ -92,6 +93,12 @@ async function outbound(
     .eq("ativo", true)
     .gt("expira_em", new Date().toISOString())
     .maybeSingle();
+  if (
+    !model &&
+    session.ultima_em &&
+    Date.now() - Date.parse(session.ultima_em) >= 86400000
+  )
+    throw Error("Janela encerrada.");
   if (!current.data) throw Error("Sessão encerrada.");
   const content = model
     ? {
@@ -121,22 +128,20 @@ async function outbound(
   });
   const mid = result?.messages?.[0]?.id;
   if (!mid) throw Error("Mensagem sem confirmação da Meta.");
-  const log = await db
-    .from("whatsapp_messages")
-    .insert({
-      conversation_id: conversation,
-      direction: "outbound",
-      sender_type: "bot",
-      message_type: content.type,
-      body,
-      meta_message_id: mid,
-      raw_payload: {
-        ...result,
-        template_name: model,
-        automation_type: "max_piloto",
-        pilot_id: session.id,
-      },
-    });
+  const log = await db.from("whatsapp_messages").insert({
+    conversation_id: conversation,
+    direction: "outbound",
+    sender_type: "bot",
+    message_type: content.type,
+    body,
+    meta_message_id: mid,
+    raw_payload: {
+      ...result,
+      template_name: model,
+      automation_type: "max_piloto",
+      pilot_id: session.id,
+    },
+  });
   if (log.error)
     throw Error("Envio aceito, mas o registro no WhatsApp falhou.");
   const now = new Date().toISOString();
@@ -147,14 +152,14 @@ async function outbound(
   return mid;
 }
 async function change(db: any, s: any, patch: any) {
-  const r = await db
+  let query = db
     .from(table)
     .update({ ...patch, versao: s.versao + 1 })
     .eq("id", s.id)
-    .eq("versao", s.versao)
-    .eq("ativo", true)
-    .select("*")
-    .maybeSingle();
+    .eq("versao", s.versao);
+  if (patch.fila || patch.lembrado_em || patch.reabertura_em)
+    query = query.eq("lote_seq", s.lote_seq);
+  const r = await query.eq("ativo", true).select("*").maybeSingle();
   if (r.error) throw r.error;
   return r.data;
 }
@@ -240,6 +245,9 @@ export async function manage(db: any, uid: string, body: any) {
     const inserted = await db
       .from(table)
       .insert({
+        expira_em: new Date(
+          Date.now() + (action === "code" ? 2 : 48) * 3600000,
+        ).toISOString(),
         operador: uid,
         venda_id,
         fase: action === "code" ? "Aguardando código" : "Enviando modelo",
@@ -315,6 +323,8 @@ export async function inboundPilot(
   body: string,
   conversation: string,
   blocked: boolean,
+  media: any,
+  defer: (job: Promise<any>) => void,
 ) {
   const from = String(message?.from || "");
   const phone = allowed(from);
@@ -334,8 +344,8 @@ export async function inboundPilot(
     .gt("expira_em", now)
     .maybeSingle();
   if (error) throw error;
-  if (!s || s.operador !== owner || s.recebidos.includes(message.id))
-    return false;
+  if (!s || s.operador !== owner) return false;
+  if (s.recebidos.includes(message.id)) return true;
   if (blocked) {
     await change(db, s, { ativo: false, fase: "Interrompido" });
     return false;
@@ -347,12 +357,16 @@ export async function inboundPilot(
     Math.abs(Date.now() - time) > 7200000
   )
     return false;
-  if (!["text", "button", "interactive"].includes(message.type) || !body.trim())
+  const audio = message.type === "audio" || message.type === "voice";
+  if (
+    !audio &&
+    (!["text", "button", "interactive"].includes(message.type) || !body.trim())
+  )
     return false;
   const text = body.trim(),
     t = clean(text);
   if (s.codigo && t !== clean(s.codigo) && t !== "encerrar teste") return false;
-  if (s.fase === "Enviando modelo" || s.fase === "Respondendo") return false;
+
   if (
     s.etapa < 0 &&
     s.abertura_id &&
@@ -360,6 +374,103 @@ export async function inboundPilot(
     message.context.id !== s.abertura_id
   )
     return false;
+  const { data: queued, error: failure } = await db.rpc(
+    "max_piloto_fragmento",
+    {
+      sessao: s.id,
+      parte: {
+        id: message.id,
+        from,
+        conversation,
+        time: new Date(time).toISOString(),
+        audio,
+        path: audio ? media?.storage_path : null,
+        body: text.slice(0, 1400),
+      },
+    },
+  );
+  if (failure) throw failure;
+  if (queued)
+    defer(
+      (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 4200));
+        await drain(db, s.id);
+      })().catch(() => console.error("MAX_PILOT_RETRY")),
+    );
+  return true;
+}
+async function transcribe(db: any, part: any) {
+  if (
+    !part.path?.startsWith(part.conversation + "/") ||
+    !process.env.OPENAI_API_KEY
+  )
+    throw Error("audio");
+  const { data } = await db.storage
+    .from(process.env.WHATSAPP_MEDIA_BUCKET || "whatsapp-media")
+    .download(part.path);
+  if (!data || data.size > 24 * 1024 * 1024) throw Error("audio");
+  const form = new FormData();
+  form.append("file", data, part.path.split("/").pop());
+  form.append("language", "pt");
+  form.append("model", "gpt-4o-mini-transcribe");
+  const response = await fetch(
+    "https://api.openai.com/v1/audio/transcriptions",
+    {
+      method: "POST",
+      headers: { Authorization: "Bearer " + process.env.OPENAI_API_KEY },
+      body: form,
+      signal: AbortSignal.timeout(24000),
+    },
+  );
+  if (!response.ok) throw Error("audio");
+  const text = (await response.json()).text?.trim();
+  if (!text) throw Error("audio");
+  return text;
+}
+async function drain(db: any, id: string) {
+  const { data: s } = await db
+    .from(table)
+    .select("*")
+    .eq("id", id)
+    .eq("ativo", true)
+    .gt("expira_em", new Date().toISOString())
+    .maybeSingle();
+  if (
+    !s ||
+    s.operador !== owner ||
+    !s.fila.length ||
+    Date.parse(s.processar_em) > Date.now() ||
+    ["Respondendo", "Enviando modelo"].includes(s.fase)
+  )
+    return;
+  const from = s.destino,
+    phone = allowed(from),
+    conversation = s.conversa;
+  if (!phone || Date.now() - Date.parse(s.ultima_em) >= 86400000) return;
+  const parts = s.fila.sort(
+    (a: any, b: any) => Date.parse(a.time) - Date.parse(b.time),
+  );
+  let text = "",
+    failed = false;
+  try {
+    if (parts.filter((p: any) => p.audio).length > 5) throw Error();
+    const texts = await Promise.all(
+      parts.map((p: any) => (p.audio ? transcribe(db, p) : p.body)),
+    );
+    text = texts.join(" ").trim();
+    if (text.length > 1400) throw Error();
+    if (
+      texts.some((v: string) =>
+        /^(encerrar teste|parar|sair|cancelar|stop|encerrar|nao quero receber)$/.test(
+          clean(v),
+        ),
+      )
+    )
+      text = "Encerrar teste";
+  } catch {
+    failed = true;
+  }
+  const t = clean(text);
   if (!(await getScope(db, s.venda_id)) || !(await permitted(db, phone))) {
     await change(db, s, { ativo: false, fase: "Bloqueado" });
     return false;
@@ -368,7 +479,8 @@ export async function inboundPilot(
     t,
   );
   const later =
-    s.etapa < 0 && /^(outro momento|depois|agora nao|nao|mais tarde)$/.test(t);
+    (s.etapa < 0 || s.reabertura_em) &&
+    /^(outro momento|depois|agora nao|nao|mais tarde)$/.test(t);
   const specialist =
     /^(falar com especialista|falar com um especialista|atendente|especialista)$/.test(
       t,
@@ -382,7 +494,21 @@ export async function inboundPilot(
     terminal = "",
     records = s.registros,
     invite = false;
-  if (cancel || later || specialist) {
+  if (failed) {
+    replies = [
+      "Não consegui registrar a resposta completa. Pode reenviar em uma mensagem de texto ou em um áudio mais curto?",
+    ];
+  } else if (cancel || later || specialist) {
+    if (specialist)
+      records = [
+        ...records,
+        {
+          etapa: s.etapa,
+          pergunta: s.etapa < 0 ? abertura : roteiro[s.etapa],
+          tipo: "duvida",
+          texto: text,
+        },
+      ];
     terminal = cancel
       ? "Interrompido"
       : later
@@ -390,9 +516,24 @@ export async function inboundPilot(
         : "Especialista solicitado";
     replies = [
       specialist
-        ? "Pedido registrado no laboratório. Como este é um teste, nenhum especialista será acionado."
+        ? "Seu pedido de retorno foi registrado. Obrigado pelo seu tempo!"
         : "Obrigado pelo seu tempo! Encerramos este teste.",
     ];
+  } else if (s.reabertura_em) {
+    if (accept) replies = [roteiro[s.etapa]];
+    else {
+      const r = registrar(-1, text);
+      if (r.tipo === "parar") {
+        terminal = "Interrompido";
+        replies = falas(r);
+      } else if (r.tipo === "duvida" || r.tipo === "ambos") {
+        records = [...records, { ...r, tipo: "duvida", pergunta: abertura }];
+        replies = falas({ ...r, tipo: "duvida" });
+      } else
+        replies = [
+          "Para retomar, responda Sim. Para interromper, escreva Encerrar teste.",
+        ];
+    }
   } else if (s.codigo) {
     replies = [abertura];
   } else {
@@ -415,14 +556,25 @@ export async function inboundPilot(
     }
     records = [
       ...records,
-      { ...r, pergunta: s.etapa < 0 ? abertura : roteiro[s.etapa] },
+      {
+        ...r,
+        fragmentos: parts.length,
+        audio: parts.some((p: any) => p.audio),
+        pergunta: s.etapa < 0 ? abertura : roteiro[s.etapa],
+      },
     ];
   }
   if (records.length >= 120) terminal = "Limite do teste";
   const claimed = await change(db, s, {
+    fila: [],
+    reabertura_em: accept || terminal ? null : s.reabertura_em,
+    processar_em: null,
     fase: "Respondendo",
-    recebidos: [...s.recebidos, message.id],
+    recebidos: [...s.recebidos, ...parts.map((p: any) => p.id)],
     registros: records,
+    ...(terminal && records.length > 1
+      ? { auditoria: "Pendente", revisar_em: new Date().toISOString() }
+      : {}),
     codigo: null,
     etapa,
   });
@@ -458,5 +610,155 @@ export async function inboundPilot(
       aviso: "Confira a conversa no WhatsApp antes de reiniciar.",
     });
   }
+  if (terminal && records.length > 1) await audit(db, s.id);
   return true;
+}
+async function audit(db: any, id: string) {
+  const now = new Date().toISOString();
+  const { data: s } = await db
+    .from(table)
+    .update({
+      revisar_em: new Date(Date.now() + 180000).toISOString(),
+      auditoria: "Gerando",
+    })
+    .eq("id", id)
+    .eq("operador", owner)
+    .eq("ativo", false)
+    .is("relatorio", null)
+    .lte("revisar_em", now)
+    .select("*")
+    .maybeSingle();
+  if (!s) return;
+  try {
+    const { data: v } = await db
+      .from("sucesso_negociacoes")
+      .select("cotas,pendentes,lead_id")
+      .eq("negociacao", lot)
+      .maybeSingle();
+    if (!v?.cotas.some((c: any) => c.id === s.venda_id)) throw Error();
+    const result = await laboratorio(
+      {
+        body: {
+          registros: s.registros,
+          finalizar: true,
+          completo: s.fase === "Concluído",
+        },
+      },
+      { status: () => ({ json: (value: any) => value }) },
+      v,
+      db,
+    );
+    if (!result?.relatorio?.resumo) throw Error();
+    const saved = await db
+      .from(table)
+      .update({
+        relatorio: result.relatorio,
+        auditoria: "Salvo",
+        revisar_em: null,
+      })
+      .eq("id", id);
+    if (saved.error) throw saved.error;
+  } catch {
+    await db
+      .from(table)
+      .update({
+        tentativas: s.tentativas + 1,
+        auditoria: s.tentativas >= 2 ? "Falha" : "Pendente",
+        revisar_em:
+          s.tentativas >= 2 ? null : new Date(Date.now() + 60000).toISOString(),
+      })
+      .eq("id", id);
+  }
+}
+export async function maintain(db: any) {
+  const now = new Date().toISOString();
+  const { data: list, error } = await db
+    .from(table)
+    .select("id")
+    .eq("ativo", false)
+    .lte("revisar_em", now)
+    .limit(1);
+  if (error) throw error;
+  if (list?.length) await audit(db, list[0].id);
+  const { data: s } = await db
+    .from(table)
+    .select("*")
+    .eq("ativo", true)
+    .eq("operador", owner)
+    .maybeSingle();
+  if (!s) return;
+  if (s.expira_em <= now) {
+    await change(db, s, { ativo: false, fase: "Expirado" });
+    return;
+  }
+  if (s.fila.length) {
+    await drain(db, s.id);
+    return;
+  }
+  if (
+    s.etapa < 0 ||
+    !s.ultima_em ||
+    s.reabertura_em ||
+    s.fase !== "Em entrevista"
+  )
+    return;
+  const elapsed = Date.now() - Date.parse(s.ultima_em);
+  const reopen = elapsed >= 46 * 3600000;
+  if (
+    !reopen &&
+    (s.lembrado_em || elapsed < 23 * 3600000 || elapsed >= 86400000 - 60000)
+  )
+    return;
+  const scope = await getScope(db, s.venda_id);
+  if (
+    !scope ||
+    allowed(s.destino) !== scope.phone ||
+    !(await permitted(db, scope.phone))
+  )
+    return;
+  if (reopen) {
+    const template = await definition(opening);
+    if (template?.status !== "APPROVED") return;
+    const locked = await change(db, s, {
+      reabertura_em: now,
+      expira_em: new Date(Date.now() + 86400000).toISOString(),
+    });
+    if (!locked) return;
+    try {
+      await outbound(
+        db,
+        locked,
+        s.destino,
+        s.conversa,
+        template.components
+          .find((x: any) => x.type === "BODY")
+          ?.text?.replace("{{nome_cliente}}", "Wesley") || abertura,
+        opening,
+      );
+    } catch {
+      await db
+        .from(table)
+        .update({ aviso: "Reabertura não confirmada pela Meta." })
+        .eq("id", s.id);
+    }
+    return;
+  }
+  const claimed = await change(db, s, { lembrado_em: now });
+  if (!claimed) return;
+  try {
+    await outbound(
+      db,
+      claimed,
+      s.destino,
+      s.conversa,
+      "Oi, Wesley! Podemos continuar de onde paramos? A pergunta que ficou pendente foi\n\n" +
+        roteiro[s.etapa] +
+        "\n\nPara interromper, escreva Encerrar teste.",
+    );
+  } catch {
+    await db
+      .from(table)
+      .update({ aviso: "Envio do lembrete não confirmado." })
+      .eq("id", s.id);
+  }
 }

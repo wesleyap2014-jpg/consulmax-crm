@@ -3,6 +3,8 @@
   "buildCommand": "npm install && node scripts/apply-vercel-build-patches.mjs && npm run build",
   "outputDirectory": "dist",
   "functions": {
+    "api/whatsapp/webhook.ts": {"maxDuration": 120},
+    "api/clientes/max-piloto.ts": {"maxDuration": 120},
     "api/robots/sync-groups.ts": {
       "maxDuration": 60
     },
@@ -41,6 +43,7 @@
     }
   },
   "crons": [
+    {"path":"/api/clientes/max-piloto","schedule":"*/5 * * * *"},
     {
       "path": "/api/agenda/birthday-whatsapp",
       "schedule": "30 8 * * *"
@@ -77,3 +80,4 @@
     }
   ]
 }
+

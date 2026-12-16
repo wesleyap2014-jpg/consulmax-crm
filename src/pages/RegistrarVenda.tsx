@@ -40,7 +40,10 @@ export default function RegistrarVenda() {
   const [draft, setDraft] = useState<any>(initial);
   const [savingSale, setSavingSale] = useState(false);
   const [userId, setUserId] = useState<string>("");
-  const [userEmail, setUserEmail] = useState<string>("");
+  const [sellers, setSellers] = useState<
+    { auth_user_id: string; nome: string }[] | null
+  >(null);
+  const [seller, setSeller] = useState("");
   const [userName, setUserName] = useState<string>("");
   const [leads, setLeads] = useState<Lead[]>([]);
   const [leadMap, setLeadMap] = useState<Record<string, Lead>>({});
@@ -95,8 +98,60 @@ export default function RegistrarVenda() {
       setLeads(res.data);
       setLeadMap(Object.fromEntries(res.data.map((l) => [l.id, l])));
       setUserId(uid);
-      setUserEmail(uemail);
-      setUserName(authData.user?.user_metadata?.nome ?? uemail ?? "Vendedor");
+      const { data: profile, error: profileError } = await supabase
+        .from("users")
+        .select("nome,role,user_role,unit_id")
+        .eq("auth_user_id", uid)
+        .maybeSingle();
+      if (profileError) throw profileError;
+      const roles = [profile?.role, profile?.user_role].map((x) =>
+        String(x || "").toLowerCase(),
+      );
+      if (
+        roles.some((x) => ["admin", "operacoes", "operações"].includes(x)) ||
+        roles[0] === "viewer"
+      ) {
+        const unit = profile?.unit_id
+          ? await supabase
+              .from("units")
+              .select("tipo")
+              .eq("id", profile.unit_id)
+              .maybeSingle()
+          : null;
+        if (unit?.error) throw unit.error;
+        const branch = unit?.data?.tipo?.toLowerCase() === "filial";
+        const scope = branch
+          ? null
+          : await supabase.rpc("get_visible_users", { p_auth_user_id: uid });
+        if (scope?.error) throw scope.error;
+        const visible = new Set(
+          (scope?.data || []).map((x: any) => String(x.id)),
+        );
+        const { data: users, error } = await supabase
+          .from("users")
+          .select("id,auth_user_id,nome,unit_id,role,user_role")
+          .eq("is_active", true)
+          .order("nome");
+        if (error) throw error;
+        setSellers(
+          (users || []).filter(
+            (u: any) =>
+              u.auth_user_id &&
+              [u.role, u.user_role].some(
+                (x) => x?.toLowerCase() === "vendedor",
+              ) &&
+              (branch
+                ? u.unit_id === profile.unit_id
+                : visible.has(String(u.id))),
+          ),
+        );
+      }
+      setUserName(
+        profile?.nome ??
+          authData.user?.user_metadata?.nome ??
+          uemail ??
+          "Vendedor",
+      );
     }
     load()
       .catch((e) => {
@@ -189,6 +244,8 @@ export default function RegistrarVenda() {
       if (!userId || !form.data_venda)
         throw Error("Confira o vendedor e a data da venda.");
       validate(draft, form.lead_id);
+      if (sellers && !sellers.some((x) => x.auth_user_id === seller))
+        throw Error("Selecione um vendedor da sua unidade ou equipe.");
       const lote = crypto.randomUUID();
       const { propostas, ...shared } = draft;
       const payload = propostas.map((p: any) => {
@@ -214,7 +271,7 @@ export default function RegistrarVenda() {
           nascimento: form.data_nascimento || null,
           telefone: leadMap[form.lead_id!]?.telefone || null,
           data_venda: form.data_venda,
-          vendedor_id: userId,
+          vendedor_id: sellers ? seller : userId,
           administradora,
           estrategia_lance: estrategiaSimulada(administradora, s),
           produto,
@@ -252,6 +309,7 @@ export default function RegistrarVenda() {
       );
 
       setForm(blank());
+      setSeller("");
       setLeadSearch("");
       window.scrollTo(0, 0);
     } catch (e: any) {
@@ -366,11 +424,31 @@ export default function RegistrarVenda() {
 
             <div>
               <label className="text-sm text-gray-600">Vendedor</label>
-              <input
-                className="w-full border rounded-xl px-3 py-2 bg-gray-50"
-                value={userName}
-                readOnly
-              />
+              {sellers ? (
+                <select
+                  aria-label="Vendedor"
+                  className="w-full border rounded-xl px-3 py-2"
+                  value={seller}
+                  onChange={(e) => setSeller(e.target.value)}
+                >
+                  <option value="">
+                    {sellers.length
+                      ? "Selecione o vendedor…"
+                      : "Nenhum vendedor disponível na sua equipe"}
+                  </option>
+                  {sellers.map((u) => (
+                    <option key={u.auth_user_id} value={u.auth_user_id}>
+                      {u.nome}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className="w-full border rounded-xl px-3 py-2 bg-gray-50"
+                  value={userName}
+                  readOnly
+                />
+              )}
             </div>
 
             <div>

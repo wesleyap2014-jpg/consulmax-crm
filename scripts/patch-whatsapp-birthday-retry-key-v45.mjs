@@ -24,10 +24,6 @@ if (!src.includes("automation_key: raw.automation_key || null")) {
 }
 
 await import("./patch-carteira-sale-seller-profile-v1.mjs");
-await import("./patch-carteira-sale-seller-visibility-v1.mjs");
-await import("./patch-carteira-sale-seller-save-v1.mjs");
-await import("./patch-carteira-sale-seller-button-v1.mjs");
-await import("./patch-carteira-sale-seller-field-v1.mjs");
 await import("./patch-customer-success-final-clean-v1.mjs");
 
 const homeFile = "src/pages/Inicio.tsx";
@@ -63,3 +59,4 @@ if (!home.includes('id: "cs-pending:" + v.id')) {
 
 fs.writeFileSync(homeFile, home);
 console.log("[cs-followup-home] follow-ups e pendências adicionados ao Meu Dia");
+

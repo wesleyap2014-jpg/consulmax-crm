@@ -146,8 +146,8 @@ function Mirror({ s }: { s: any }) {
         </div>
       )}
       <div>
-        Estratégia da simulação · {s.modelo_lance || "Modalidade não informada"} ·{" "}
-        {rate(s.lance_ofertado_pct) || "—"}% · {show(s.lance_ofertado_valor)}
+        Estratégia da simulação · {s.modelo_lance || "Modalidade não informada"}{" "}
+        · {rate(s.lance_ofertado_pct) || "—"}% · {show(s.lance_ofertado_valor)}
       </div>
       <div>
         Embutido {rate(s.lance_embutido_pct) || "—"}% ·{" "}
@@ -173,7 +173,7 @@ export function Commercial({ lead, d, set, admins }: any) {
     void supabase
       .from("sim_simulations")
       .select(
-        "*,tabelaRef:sim_tables!sim_simulations_table_id_fkey(antecip_pct,antecip_parcelas,indice_correcao,reajusta_cada_meses,embut_cap_pct,permite_lance_fixo_25,permite_lance_fixo_50,permite_lance_livre)",
+        "*,tabelaRef:sim_tables!sim_simulations_table_id_fkey(antecip_pct,antecip_parcelas,indice_correcao,reajusta_cada_meses,embut_cap_pct,permite_lance_embutido,permite_lance_fixo_25,permite_lance_fixo_50,permite_lance_livre)",
       )
       .eq("lead_id", lead)
       .order("created_at", { ascending: false })
@@ -411,8 +411,8 @@ export function Summary({ v }: { v: any }) {
         {d.objetivo} · {d.urgencia}
       </b>
       <p>
-        {d.detalhe && <>{d.detalhe} · </>}{d.necessidade} · Compromisso {d.compromisso}{" "}
-        {d.descricaoCompromisso}
+        {d.detalhe && <>{d.detalhe} · </>}
+        {d.necessidade} · Compromisso {d.compromisso} {d.descricaoCompromisso}
       </p>
       <p>
         {d.amortizacao} · {d.frequencia} · {d.responsavel}
@@ -437,6 +437,149 @@ export function Summary({ v }: { v: any }) {
     </div>
   );
 }
+
+function percentValue(value: unknown) {
+  if (value == null || value === "") return "";
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 && n <= 100
+    ? rate(n > 1 ? n / 100 : n)
+    : "";
+}
+const groupKey = (x: unknown) =>
+  String(x ?? "")
+    .trim()
+    .replace(/^0+(?=\d+$)/, "");
+const segmentKey = (x: unknown) =>
+  String(x ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/^imoveis$/, "imovel");
+async function groupDefaults(v: any, s: any, grupo: string) {
+  const admin = segmentKey(v.administradora);
+  const bb = admin.startsWith("bb") || admin.includes("bancodobrasil");
+  const maggi = admin.includes("maggi");
+  const em = admin.includes("embracon");
+  const fields: Record<string, any> = {};
+  const sources: string[] = [];
+  const managed = async () => {
+    const { data: g } = await supabase
+      .from("groups")
+      .select(
+        "participantes,prox_vencimento,prox_assembleia,prazo_encerramento_meses",
+      )
+      .ilike("administradora", v.administradora)
+      .eq("codigo", grupo)
+      .maybeSingle();
+    if (!g) return;
+    sources.push("Gestão de Grupos");
+    Object.assign(fields, {
+      participantes: g.participantes,
+      dia: g.prox_vencimento?.slice(-2),
+      assembleia: g.prox_assembleia,
+      restante: fields.restante ?? g.prazo_encerramento_meses,
+    });
+  };
+  const commercial = async () => {
+    if (em) {
+      let t = s.tabelaRef;
+      if (t?.permite_lance_embutido == null && s.table_id) {
+        const { data } = await supabase
+          .from("sim_tables")
+          .select("permite_lance_embutido,embut_cap_pct")
+          .eq("id", s.table_id)
+          .eq("admin_id", s.admin_id)
+          .maybeSingle();
+        if (data) t = data;
+      }
+      if (t?.permite_lance_embutido == null) return;
+      if (!t.permite_lance_embutido) fields.limite = "0";
+      else {
+        const { data } = await supabase
+          .from("sim_admins")
+          .select("embut_cap_adm_pct")
+          .eq("id", s.admin_id)
+          .maybeSingle();
+        // Mesma regra do simulador Embracon, inclusive o teto de 25%.
+        fields.limite = String(
+          Math.min(
+            25,
+            Number(percentValue(data?.embut_cap_adm_pct) || 25),
+            Number(percentValue(t.embut_cap_pct) || 25),
+          ),
+        );
+      }
+      sources.push("tabela Embracon");
+      return;
+    }
+    if (!bb && !maggi) return;
+    const key = groupKey(grupo);
+    if (!key || key === "0") return;
+    const codes = Array.from(
+      new Set([
+        grupo,
+        key,
+        ...(/^\d+$/.test(key)
+          ? [4, 5, 6].map((n) => key.padStart(n, "0"))
+          : []),
+      ]),
+    );
+    const { data } = await supabase
+      .from(bb ? "sim_bb_groups" : "sim_maggi_groups")
+      .select(
+        "id,grupo,segmento,permite_lance_embutido,lance_embutido_max_pct,permite_lance_livre,opcoes:config->lanceOptions,fixos:config->fixedLancePcts,cap:config->maxLanceEmbutidoPct," +
+          (bb
+            ? "permite_fixo_25,permite_fixo_50"
+            : "prazo_restante,lance_fixo_pct,permite_lance_fixo"),
+      )
+      .eq("is_active", true)
+      .in("grupo", codes);
+    const rows: any[] = (data || []).filter(
+      (r: any) => groupKey(r.grupo) === key,
+    );
+    const same = rows.filter(
+      (r) => segmentKey(r.segmento) === segmentKey(s.segmento),
+    );
+    const row =
+      rows.find((r) => bb && s.sim_bb_group_id && r.id === s.sim_bb_group_id) ??
+      (same.length === 1 ? same[0] : rows.length === 1 ? rows[0] : null);
+    if (!row) return;
+    sources.push("Central de Grupos");
+    const cap =
+      row.permite_lance_embutido === false
+        ? "0"
+        : percentValue(row.lance_embutido_max_pct ?? row.cap);
+    if (cap !== "") fields.limite = cap;
+    if (row.prazo_restante > 0) fields.restante = row.prazo_restante;
+    const opts: any[] = Array.isArray(row.opcoes)
+      ? row.opcoes.filter((o: any) => o.enabled !== false)
+      : [];
+    const fixed = opts.filter((o) => /fixo/i.test(o.key)).map((o) => o.pct);
+    if (!fixed.length && Array.isArray(row.fixos)) fixed.push(...row.fixos);
+    if (!fixed.length) {
+      if (row.permite_fixo_25) fixed.push(0.25);
+      if (row.permite_fixo_50) fixed.push(0.5);
+      if (row.permite_lance_fixo && row.lance_fixo_pct != null)
+        fixed.push(row.lance_fixo_pct);
+    }
+    const values = [...new Set(fixed.map(percentValue).filter(Boolean))];
+    fields.fixos = values.map((x) => x + "%").join(", ");
+    fields.modalidades = [
+      row.permite_lance_livre || opts.some((o) => o.key === "livre")
+        ? "Livre"
+        : "",
+      values.length ? "Fixo" : "",
+      ...opts
+        .filter((o) => !/fixo|livre/i.test(o.key))
+        .map((o) => o.nomeComercial),
+    ]
+      .filter(Boolean)
+      .join(", ");
+  };
+  await Promise.allSettled([managed(), commercial()]);
+  return { fields, sources };
+}
 export function Review({ v, grupo, close, save }: any) {
   const s = reference(v),
     t = s.tabelaRef || {};
@@ -454,7 +597,9 @@ export function Review({ v, grupo, close, save }: any) {
     indice: s.index_code || t.indice_correcao,
     periodo: t.reajusta_cada_meses,
     base: s.lance_base,
-    limite: rate(t.embut_cap_pct),
+    limite: /embracon|maggi|bb|banco do brasil/i.test(v.administradora)
+      ? ""
+      : rate(t.embut_cap_pct),
     fixos: [
       t.permite_lance_fixo_25 ? "25%" : "",
       t.permite_lance_fixo_50 ? "50%" : "",
@@ -472,36 +617,38 @@ export function Review({ v, grupo, close, save }: any) {
       valor: r.valor == null ? "" : Number(r.valor).toFixed(2),
     })),
   }));
+
+  const edited = React.useRef(new Set<string>());
+  const editGroup = (next: any) => {
+    for (const key of Object.keys(next))
+      if (next[key] !== d[key]) edited.current.add(key);
+    set((prev: any) => ({
+      ...prev,
+      ...Object.fromEntries(
+        Object.entries(next).filter(([k, val]) => val !== d[k]),
+      ),
+    }));
+  };
   useEffect(() => {
     let active = true;
-    void supabase
-      .from("groups")
-      .select(
-        "participantes,prox_vencimento,prox_assembleia,prazo_encerramento_meses",
-      )
-      .ilike("administradora", v.administradora)
-      .eq("codigo", grupo)
-      .maybeSingle()
-      .then(({ data: g, error }) => {
-        if (!active) return;
-        note(
-          error || !g
-            ? "Você pode encarteirar sem preencher estes campos."
-            : "Dados disponíveis na Gestão de Grupos preenchidos automaticamente.",
-        );
-        if (g)
-          set((prev: any) => ({
-            participantes: g.participantes,
-            dia: g.prox_vencimento?.slice(-2),
-            assembleia: g.prox_assembleia,
-            restante: g.prazo_encerramento_meses,
-            ...prev,
-          }));
-      });
+    void groupDefaults(v, s, grupo).then(({ fields, sources }) => {
+      if (!active) return;
+      const imported = Object.fromEntries(
+        Object.entries(fields).filter(
+          ([key, value]) => value != null && !edited.current.has(key),
+        ),
+      );
+      set((prev: any) => ({ ...prev, ...imported }));
+      note(
+        sources.length
+          ? "Dados importados de " + sources.join(" e ") + "."
+          : "Você pode encarteirar sem preencher estes campos.",
+      );
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [grupo, v, s]);
   const row = (i: number, key: string, value: string) =>
     set({
       ...d,
@@ -615,14 +762,7 @@ export function Review({ v, grupo, close, save }: any) {
             indice: "Índice",
             periodo: "Reajuste a cada (meses)",
           }).map(([k, l]) =>
-            field(
-              d,
-              set,
-              k,
-              l,
-              undefined,
-              k === "indice" ? "text" : "number",
-            ),
+            field(d, set, k, l, undefined, k === "indice" ? "text" : "number"),
           )}
         </div>
         <b>Dados do grupo (opcionais)</b>
@@ -640,7 +780,7 @@ export function Review({ v, grupo, close, save }: any) {
           }).map(([k, l]) =>
             field(
               d,
-              set,
+              editGroup,
               k,
               l,
               undefined,
@@ -664,4 +804,3 @@ export function Review({ v, grupo, close, save }: any) {
     </div>
   );
 }
-

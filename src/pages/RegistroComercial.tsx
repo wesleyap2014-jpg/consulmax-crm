@@ -453,7 +453,6 @@ export function Review({ v, grupo, close, save }: any) {
     forma: s.forma_contratacao === "Maggi" ? "" : s.forma_contratacao,
     indice: s.index_code || t.indice_correcao,
     periodo: t.reajusta_cada_meses,
-    original: String(s.grupo) === grupo ? s.prazo_original_grupo : "",
     base: s.lance_base,
     limite: rate(t.embut_cap_pct),
     fixos: [
@@ -487,13 +486,12 @@ export function Review({ v, grupo, close, save }: any) {
         if (!active) return;
         note(
           error || !g
-            ? "Sem correspondência única na Gestão de Grupos. Confira manualmente."
-            : "Dados da Gestão de Grupos carregados. Confira as datas.",
+            ? "Você pode encarteirar sem preencher estes campos."
+            : "Dados disponíveis na Gestão de Grupos preenchidos automaticamente.",
         );
         if (g)
           set((prev: any) => ({
             participantes: g.participantes,
-            vencimento: g.prox_vencimento,
             dia: g.prox_vencimento?.slice(-2),
             assembleia: g.prox_assembleia,
             restante: g.prazo_encerramento_meses,
@@ -616,8 +614,6 @@ export function Review({ v, grupo, close, save }: any) {
             quantidade: "Parcelas antecipadas",
             indice: "Índice",
             periodo: "Reajuste a cada (meses)",
-            reajuste: "Próximo reajuste",
-            vencimento: "Próximo vencimento",
           }).map(([k, l]) =>
             field(
               d,
@@ -625,19 +621,14 @@ export function Review({ v, grupo, close, save }: any) {
               k,
               l,
               undefined,
-              ["reajuste", "vencimento"].includes(k)
-                ? "date"
-                : k === "indice"
-                  ? "text"
-                  : "number",
+              k === "indice" ? "text" : "number",
             ),
           )}
         </div>
-        <b>Grupo</b>
+        <b>Dados do grupo (opcionais)</b>
         <p>{info}</p>
         <div className={grid}>
           {Object.entries({
-            original: "Prazo original",
             restante: "Prazo restante",
             participantes: "Participantes",
             assembleia: "Próxima assembleia",
@@ -646,7 +637,6 @@ export function Review({ v, grupo, close, save }: any) {
             fixos: "Lances fixos",
             limite: "Embutido máximo (%)",
             base: "Base de cálculo",
-            desempate: "Desempate",
           }).map(([k, l]) =>
             field(
               d,

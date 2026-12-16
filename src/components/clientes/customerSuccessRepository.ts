@@ -1,6 +1,7 @@
-import{supabase}from"@/lib/supabaseClient";import{CS_START_DATE,ClientRow,LeadRow,SaleRow,WorkItem,CsRecord,normalizeCs,parsePayload,serializePayload}from"./customerSuccessModel";
+import type {WorkItem,CsRecord} from "./customerSuccessModel";type ClientRow=any;type LeadRow=any;type SaleRow=any;
+import{supabase}from"@/lib/supabaseClient";import{CS_START_DATE,normalizeCs,parsePayload,serializePayload}from"./customerSuccessModel";
 export async function loadCustomerSuccess():Promise<WorkItem[]>{
- const{data:sales,error:e1}=await supabase.from("vendas").select("id,lead_id,data_venda,vendedor_id,administradora,grupo,cota,valor_venda,numero_proposta,telefone,cancelada_em").gte("data_venda",CS_START_DATE).is("cancelada_em",null).not("lead_id","is",null).order("data_venda",{ascending:false}).range(0,5000);if(e1)throw e1;
+ const{data:sales,error:e1}=await supabase.from("sucesso_negociacoes").select("id,lead_id,data_venda,vendedor_id,administradora,grupo,cota,valor_venda,numero_proposta,telefone,cancelada_em,cotas,pendentes,objetivo,negociacao").gte("data_venda",CS_START_DATE).is("cancelada_em",null).not("lead_id","is",null).order("data_venda",{ascending:false}).range(0,5000);if(e1)throw e1;
  const rows=(sales||[])as any as SaleRow[],lids=[...new Set(rows.map(x=>String(x.lead_id||"")).filter(Boolean))],vids=[...new Set(rows.map(x=>String(x.vendedor_id||"")).filter(Boolean))];
  const leads=new Map<string,LeadRow>(),clients=new Map<string,ClientRow>(),vendors=new Map<string,string>();
  if(lids.length){const{data,error}=await supabase.from("leads").select("id,nome,telefone,email").in("id",lids);if(error)throw error;(data||[]).forEach((x:any)=>leads.set(String(x.id),x));}
@@ -11,6 +12,6 @@ export async function loadCustomerSuccess():Promise<WorkItem[]>{
 export async function saveCustomerSuccess(item:WorkItem,record:CsRecord){
  if(!item.cliente?.id)throw new Error("Confirme o cadastro do cliente antes de iniciar o Sucesso do Cliente.");
  const{data,error}=await supabase.from("clientes").select("observacoes").eq("id",item.cliente.id).maybeSingle();if(error)throw error;
- const p=parsePayload((data as any)?.observacoes),map=p.customer_success_by_venda||{};p.customer_success_by_venda={...map,[item.venda.id]:record};
+ const p=parsePayload((data as any)?.observacoes),map=p.customer_success_by_venda||{};for(const c of item.venda.cotas||[item.venda])map[c.id]=record;p.customer_success_by_venda=map;
  const{error:e2}=await supabase.from("clientes").update({observacoes:serializePayload(p)}).eq("id",item.cliente.id);if(e2)throw e2;
 }

@@ -293,6 +293,10 @@ export default function RegistrarVenda() {
           },
         };
       });
+      for (const row of payload) {
+        const siblings = payload.filter((x:any)=>x.registro_comercial.referencia===row.registro_comercial.referencia)
+        row.registro_comercial.rateio = {pesos:siblings.map((x:any)=>Math.round(x.valor_venda*100)), indice:siblings.indexOf(row)}
+      }
       setSavingSale(true);
       const { error } = await supabase.from("vendas").insert(payload);
       if (error)

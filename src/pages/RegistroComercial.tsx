@@ -119,6 +119,19 @@ export function flows(s: any) {
   if (a != null && b != null && Number(a) !== Number(b)) return [];
   return [{ ate: n, valor: b ?? a }];
 }
+// Distribui os centavos restantes pelas maiores frações, com desempate na ordem de lançamento.
+export function ratear(valor:number,rateio?:{pesos:number[];indice:number}){
+  if(!rateio||rateio.pesos.length<2)return valor
+  const {pesos,indice}=rateio
+  if(!pesos[indice]||!pesos.every(p=>Number.isSafeInteger(p)&&p>0))return valor
+  const total=pesos.reduce((a,b)=>a+BigInt(b),BigInt(0))
+  const centavos=BigInt(Math.round(valor*100))
+  const partes=pesos.map((p,i)=>({i,base:centavos*BigInt(p)/total,resto:centavos*BigInt(p)%total}))
+  const sobra=Number(centavos-partes.reduce((a,b)=>a+b.base,BigInt(0)))
+  const base=Number(partes[indice].base)
+  const ordem=partes.sort((a,b)=>Number(b.resto-a.resto)||a.i-b.i)
+  return (base+Number(ordem.slice(0,sobra).some(x=>x.i===indice)))/100
+}
 function Mirror({ s }: { s: any }) {
   const rows = flows(s);
   return (
@@ -614,7 +627,7 @@ export function Review({ v, grupo, close, save }: any) {
       .join(", "),
     fluxo: flows(s).map((r) => ({
       ...r,
-      valor: r.valor == null ? "" : Number(r.valor).toFixed(2),
+      valor: r.valor == null ? "" : ratear(Number(r.valor),v.registro_comercial?.rateio).toFixed(2),
     })),
   }));
 
@@ -701,6 +714,7 @@ export function Review({ v, grupo, close, save }: any) {
           </div>
           <div className="space-y-2">
             <b>Fluxo contratado</b>
+            {v.registro_comercial?.rateio?.pesos?.length>1&&<p className="text-xs text-slate-600">Valores sugeridos pelo rateio entre {v.registro_comercial.rateio.pesos.length} propostas desta simulação. Confira com o contrato da cota.</p>}
             {d.fluxo.map((r: any, i: number) => (
               <div key={i} className="flex items-end gap-2">
                 <label>

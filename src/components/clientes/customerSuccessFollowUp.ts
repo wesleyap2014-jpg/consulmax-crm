@@ -152,7 +152,7 @@ export async function completeCustomerSuccessFollowUps(
   const { data: pending, error: pendingError } = await supabase
     .from("agenda_eventos")
     .select("id")
-    .eq("relacao_id", vendaId)
+    .in("relacao_id", (item.venda.cotas||[item.venda]).map((c:any)=>c.id))
     .eq("tipo", "contato")
     .eq("origem", "auto")
     .is("completed_at", null)
@@ -205,7 +205,7 @@ export async function scheduleCustomerSuccessFollowUp(
   const { data: pending, error: pendingError } = await supabase
     .from("agenda_eventos")
     .select("id")
-    .eq("relacao_id", vendaId)
+    .in("relacao_id", (item.venda.cotas||[item.venda]).map((c:any)=>c.id))
     .eq("tipo", "contato")
     .eq("origem", "auto")
     .is("completed_at", null)

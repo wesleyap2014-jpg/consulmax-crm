@@ -23,6 +23,7 @@ async function requestCustomerSuccessReport(item: WorkItem): Promise<CustomerSuc
 }
 
 export function useCustomerSuccess() {
+  const [adminLab,setAdminLab]=useState(false);
   const [items, setItems] = useState<WorkItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -38,7 +39,8 @@ export function useCustomerSuccess() {
       const id = a.data.user?.id || null;
       setUserId(id);
       if (id) {
-        const { data } = await supabase.from("users").select("nome").eq("auth_user_id", id).maybeSingle();
+        const { data } = await supabase.from("users").select("nome,role,user_role,is_active").eq("auth_user_id", id).maybeSingle();
+        setAdminLab(!!data?.is_active && [data.role,data.user_role].some(x=>String(x).toLowerCase()==="admin"));
         setUserName(String((data as any)?.nome || a.data.user?.email || ""));
       }
       setItems(await loadCustomerSuccess());
@@ -146,5 +148,5 @@ export function useCustomerSuccess() {
     await persist({ ...form, google_review: true, google_review_em: now, updated_at: now });
   }
 
-  return { items, loading, saving, active, form, setForm, userName, load, open, close, attempt, save, review };
+  return { adminLab,items, loading, saving, active, form, setForm, userName, load, open, close, attempt, save, review };
 }

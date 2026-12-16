@@ -22,7 +22,9 @@ export default function Table({ items, loading, open }: { items: WorkItem[]; loa
       {loading && <tr><td className="p-4" colSpan={6}>Carregando…</td></tr>}
       {!loading && items.map((i) => <tr key={i.venda.id} className="border-t">
         <td className="p-2"><b>{i.cliente?.nome || i.lead?.nome || "—"}</b>{!i.cliente?.id && <div className="text-xs text-amber-700">Cadastro pendente</div>}</td>
-        <td className="p-2">{fmtMoney(i.venda.valor_venda)}<div className="text-xs text-slate-500">{i.venda.administradora || "—"} • G {i.venda.grupo || "—"} • C {i.venda.cota || "—"} • {fmtDate(i.venda.data_venda)}</div></td>
+        <td className="p-2">{fmtMoney(i.venda.valor_venda)}
+          {i.venda.cotas?.length>1&&<b> · {i.venda.cotas.length} cotas</b>}
+          {i.venda.pendentes>0&&<div className="text-xs text-amber-700">{i.venda.pendentes} aguardando encarteiramento</div>}<div className="text-xs text-slate-500">{(i.venda.cotas||[i.venda]).map((c:any)=>[c.administradora,c.grupo,c.cota].join(" / ")).join(" · ")} • {fmtDate(i.venda.data_venda)}</div></td>
         <td className="p-2">{i.vendedor_nome}</td>
         <td className="p-2"><StatusPill status={i.cs.status}/></td>
         <td className="p-2 text-center font-bold">{i.cs.tentativas || 0}</td>

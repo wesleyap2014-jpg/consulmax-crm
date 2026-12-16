@@ -1,3 +1,4 @@
+import {roteiro} from "./roteiroMax";
 import React from "react";
 import { CsRecord } from "./customerSuccessModel";
 import { AnswerButtons, Field, YesNo, inputCls } from "./CustomerSuccessControls";
@@ -8,7 +9,7 @@ export default function Experience({ f, set }: { f: CsRecord; set: (v: CsRecord)
       <h4 className="mb-3 font-extrabold">6. Experiência com o consultor</h4>
       <div className="grid gap-3 lg:grid-cols-3">
         <div>
-          <Field label="De 0 a 10, qual nota você daria para o atendimento do seu consultor durante todo o processo de contratação?">
+          <Field label={roteiro[14]}>
             <select
               className={inputCls}
               value={f.nota_vendedor ?? ""}
@@ -19,19 +20,19 @@ export default function Experience({ f, set }: { f: CsRecord; set: (v: CsRecord)
             </select>
           </Field>
           <div className="mt-3">
-            <Field label="O que mais influenciou você a dar essa nota?">
+            <Field label={roteiro[15]}>
               <textarea className={inputCls} rows={2} value={f.motivo_nota || ""} onChange={(e) => set({ ...f, motivo_nota: e.target.value })} />
             </Field>
           </div>
         </div>
-        <Field label="Você sentiu que suas dúvidas foram respondidas com clareza?">
+        <Field label={roteiro[16]}>
           <AnswerButtons value={f.clareza || ""} onChange={(v) => set({ ...f, clareza: v })} />
         </Field>
         <div className="space-y-3">
-          <Field label="Em algum momento você se sentiu pressionado a realizar a contratação?">
+          <Field label={roteiro[17]}>
             <YesNo value={f.pressao} onChange={(v) => set({ ...f, pressao: v })} />
           </Field>
-          <Field label="Você sentiu segurança nas informações que foram apresentadas para você?">
+          <Field label={roteiro[18]}>
             <YesNo value={f.seguranca} onChange={(v) => set({ ...f, seguranca: v })} />
           </Field>
         </div>

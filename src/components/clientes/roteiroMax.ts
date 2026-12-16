@@ -29,6 +29,8 @@ export function registrar(etapa:number,texto:string):Registro{
  const t=texto.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase()
  const parar=/^(?:por favor,? )?(?:pare|parar|encerrar|quero encerrar|nao quero (?:continuar|responder|conversar|participar)|nao me contate mais|sair)(?:[.! ,]|$)/.test(t)||(etapa===-1&&/^(?:nao|agora nao|depois|mais tarde|outro dia)\b/.test(t))
  if(parar)return {etapa,texto,tipo:"parar"}
+ // O aceite isolado do convite tem precedência sobre o início interrogativo "posso".
+ if(autorizouGoogle({etapa,texto,tipo:"resposta"}))return {etapa,texto,tipo:"resposta"}
  const pergunta=/\?|(?:^|[.!;,]\s*)(?:(?:e|mas|entao|uai)\s+)*(?:como|qual|quais|quando|onde|quanto[s]?|quem|por que|pra que|para que|sera que|posso|voces? (?:pode|sabe|consegue)|me (?:explica|diz)|pode me|gostaria de saber|quero saber|tenho (?:uma )?duvida|o que (?:e|significa|acontece))\b/.test(t)
  if(!pergunta)return {etapa,texto,tipo:"resposta"}
  const respondeu=etapa===roteiro.length-2||/^(?:sim|nao|pode falar|ok|claro|\d+)[.!;,]\s*\S/.test(t)||/^[^?]+[.!]\s+[^?]+\?/.test(t)
@@ -46,5 +48,5 @@ export function falas(r:Registro){
 export function autorizouGoogle(r?:Registro){
  if(!r||r.tipo!=="resposta"||r.etapa!==roteiro.length-1)return false
  const t=r.texto.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim().replace(/[.!]+$/,"").replace(/[, ]+/g," ")
- return /^(sim|aceito|autorizo|claro|com certeza|pode|pode sim|sim pode|pode mandar|pode enviar|sim pode mandar|sim pode enviar|claro que sim|manda sim|quero sim|sim aceito)( o link)?( por favor)?$/.test(t)
+ return /^(posso|posso sim|sim posso|posso avaliar|posso avaliar sim|sim posso avaliar|sim|aceito|autorizo|claro|com certeza|pode|pode sim|sim pode|pode mandar|pode enviar|sim pode mandar|sim pode enviar|claro que sim|manda sim|quero sim|sim aceito)( o link)?( por favor)?$/.test(t)
 }

@@ -1,3 +1,5 @@
+import { preencher, complemento } from "./maxFields.js";
+import { retorno } from "./maxCalendar.js";
 import { laboratorio } from "./maxAudit.js";
 import { createHash, randomInt } from "node:crypto";
 import {
@@ -157,7 +159,12 @@ async function change(db: any, s: any, patch: any) {
     .update({ ...patch, versao: s.versao + 1 })
     .eq("id", s.id)
     .eq("versao", s.versao);
-  if (patch.fila || patch.lembrado_em || patch.reabertura_em)
+  if (
+    patch.retorno_em ||
+    patch.fila ||
+    patch.lembrado_em ||
+    patch.reabertura_em
+  )
     query = query.eq("lote_seq", s.lote_seq);
   const r = await query.eq("ativo", true).select("*").maybeSingle();
   if (r.error) throw r.error;
@@ -312,6 +319,33 @@ export async function manage(db: any, uid: string, body: any) {
         });
       }
     }
+  }
+  if (session) {
+    let google_em = null;
+    if (session.aviso === "Convite Google aceito pela Meta.") {
+      const { data: sent } = await db
+        .from("whatsapp_messages")
+        .select("created_at")
+        .eq("raw_payload->>pilot_id", session.id)
+        .eq("raw_payload->>template_name", google)
+        .limit(1)
+        .maybeSingle();
+      google_em = sent?.created_at;
+    }
+    const campos = preencher({ ...session, google_em });
+    if (
+      !session.ativo &&
+      session.registros.length > 1 &&
+      !Object.keys(session.campos || {}).length
+    ) {
+      await db
+        .from(table)
+        .update({ campos })
+        .eq("id", session.id)
+        .eq("versao", session.versao)
+        .eq("ativo", false);
+    }
+    session = { ...session, campos };
   }
   return { session, telefone: phone, modelo: template?.status || undefined };
 }
@@ -534,6 +568,22 @@ async function drain(db: any, id: string) {
           "Para retomar, responda Sim. Para interromper, escreva Encerrar teste.",
         ];
     }
+  } else if (
+    s.etapa === 2 &&
+    complemento(text) &&
+    records.at(-1)?.etapa === 1
+  ) {
+    const previous = records.at(-1);
+    records = [
+      ...records.slice(0, -1),
+      {
+        ...previous,
+        texto: (previous.texto + " " + text).slice(0, 1400),
+        audio: previous.audio || parts.some((p: any) => p.audio),
+        fragmentos: (previous.fragmentos || 1) + parts.length,
+      },
+    ];
+    replies = [roteiro[2]];
   } else if (s.codigo) {
     replies = [abertura];
   } else {
@@ -572,6 +622,7 @@ async function drain(db: any, id: string) {
     fase: "Respondendo",
     recebidos: [...s.recebidos, ...parts.map((p: any) => p.id)],
     registros: records,
+    campos: preencher({ ...s, registros: records }),
     ...(terminal && records.length > 1
       ? { auditoria: "Pendente", revisar_em: new Date().toISOString() }
       : {}),
@@ -601,6 +652,14 @@ async function drain(db: any, id: string) {
     await change(db, claimed, {
       fase: terminal || (etapa < 0 ? "Aguardando aceite" : "Em entrevista"),
       ativo: !terminal,
+      campos: preencher({
+        ...claimed,
+        aviso,
+        google_em: invite ? new Date().toISOString() : null,
+      }),
+      ...(terminal === "Adiado"
+        ? { retorno_em: retorno(claimed.ultima_em) }
+        : {}),
       aviso,
     });
   } catch {
@@ -653,6 +712,11 @@ async function audit(db: any, id: string) {
       .from(table)
       .update({
         relatorio: result.relatorio,
+        campos: preencher({
+          ...s,
+          relatorio: result.relatorio,
+          google_em: s.campos?.google_review_em,
+        }),
         auditoria: "Salvo",
         revisar_em: null,
       })
@@ -680,13 +744,26 @@ export async function maintain(db: any) {
     .limit(1);
   if (error) throw error;
   if (list?.length) await audit(db, list[0].id);
-  const { data: s } = await db
+  let { data: s } = await db
     .from(table)
     .select("*")
     .eq("ativo", true)
     .eq("operador", owner)
     .maybeSingle();
   if (!s) return;
+  const base = s.ultima_em || s.criado_em;
+  if (
+    !s.retorno_id &&
+    !s.codigo &&
+    !s.fila.length &&
+    ["Em entrevista", "Aguardando aceite"].includes(s.fase) &&
+    Date.now() - Date.parse(base) >= 23 * 3600000
+  ) {
+    const safe = await getScope(db, s.venda_id);
+    if (!safe || !(await permitted(db, safe.phone))) return;
+    s = await change(db, s, { retorno_em: retorno(base) });
+    if (!s) return;
+  }
   if (s.expira_em <= now) {
     await change(db, s, { ativo: false, fase: "Expirado" });
     return;

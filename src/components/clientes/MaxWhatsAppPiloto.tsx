@@ -210,6 +210,16 @@ export default function Piloto({ v }: { v: any }) {
           {session.auditoria && (
             <p>Relatório automático · {session.auditoria}</p>
           )}
+          <p>
+            Na tabela de Sucesso do Cliente, clique em Abrir na negociação #949
+            para revisar as respostas nos campos da ficha.
+          </p>
+          {session.retorno_em && (
+            <p>
+              Follow-up de contato ·{" "}
+              {new Date(session.retorno_em).toLocaleString("pt-BR")}
+            </p>
+          )}
           {session.aviso && <p>{session.aviso}</p>}
           <details>
             <summary>

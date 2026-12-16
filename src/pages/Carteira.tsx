@@ -1,4 +1,6 @@
 // src/pages/Carteira.tsx
+import {Commercial, Review, Summary, initial, validate, cents, totals, reference} from './RegistroComercial'
+import { useNavigate } from 'react-router-dom'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { portfolioDateInputToISO, portfolioDay } from "@/lib/portfolioMetrics";
@@ -186,16 +188,6 @@ function normalizeSegmentLabel(s: string | null | undefined): string {
     .trim();
 }
 
-function normalizeTableName(s: string | null | undefined): string {
-  return (s || "")
-    .toString()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function segmentCandidatesForProduto(produto: Produto | string | null | undefined): string[] {
   const p = (produto || "").toString().trim();
   if (!p) return [];
@@ -267,7 +259,7 @@ type LinhaEncarteirarProps = {
   venda: Venda;
   lead?: Lead;
   canEncarteirar: boolean;
-  onSubmit: (vendaId: string, grupo: string, cota: string, codigo: string) => Promise<void>;
+  onSubmit: (vendaId: string, grupo: string, cota: string, codigo: string, contrato?: any) => Promise<void>;
   onDelete: (vendaId: string) => Promise<void>;
   onViewVenda: (v: Venda, lead?: Lead) => void;
   onOpenEditarVenda: (v: Venda) => void;
@@ -282,7 +274,8 @@ const LinhaEncarteirar: React.FC<LinhaEncarteirarProps> = ({
   onViewVenda,
   onOpenEditarVenda,
 }) => {
-  const [grupo, setGrupo] = useState("");
+  const [review,setReview]=useState(false)
+  const [grupo,setGrupo]=useState(String(venda.grupo||reference(venda)?.grupo||''))
   const [cota, setCota] = useState("");
   const [codigo, setCodigo] = useState("");
 
@@ -319,7 +312,11 @@ const LinhaEncarteirar: React.FC<LinhaEncarteirarProps> = ({
               canEncarteirar ? "bg-[#A11C27] text-white hover:opacity-90" : "bg-gray-200 text-gray-500 cursor-not-allowed"
             }`}
             disabled={!canEncarteirar}
-            onClick={() => onSubmit(venda.id, grupo, cota, codigo)}
+            onClick={() => {
+              if(!grupo.trim()||!cota.trim()||!codigo.trim())return alert('Preencha Grupo, Cota e Código.')
+              if(reference(venda))setReview(true)
+              else void onSubmit(venda.id,grupo,cota,codigo)
+            }}
           >
             ENCARTEIRAR
           </button>
@@ -332,6 +329,7 @@ const LinhaEncarteirar: React.FC<LinhaEncarteirarProps> = ({
             Excluir
           </button>
         </div>
+        {review&&<Review v={venda} grupo={grupo.trim()} close={()=>setReview(false)} save={(details:any)=>onSubmit(venda.id,grupo.trim(),cota.trim(),codigo.trim(),details)}/>}
       </td>
     </tr>
   );
@@ -594,7 +592,11 @@ const EditarVendaPendenteModal: React.FC<EditarVendaPendenteModalProps> = ({ ope
 
 type CotaEditMode = "pick" | "cota_codigo" | "contemplacao" | "inad" | "transfer";
 
-const Carteira: React.FC = () => {
+const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
+  const navigate=useNavigate()
+  const [draft,setDraft]=useState<any>(initial)
+  const [savingSale,setSavingSale]=useState(false)
+  const closeSale=()=>{setShowModal(false);if(registrar)navigate('/carteira')}
   const [userId, setUserId] = useState<string>("");
   const [userEmail, setUserEmail] = useState<string>("");
   const [userName, setUserName] = useState<string>("");
@@ -611,7 +613,7 @@ const Carteira: React.FC = () => {
   const [q, setQ] = useState<string>("");
   const [showCarteira, setShowCarteira] = useState<boolean>(true);
 
-  const [showModal, setShowModal] = useState<boolean>(false);
+  const [showModal, setShowModal] = useState<boolean>(registrar);
   const opportunitySalePrefillHandled = useRef(false);
   const [form, setForm] = useState<Partial<Venda>>({
     cpf: "",
@@ -635,18 +637,6 @@ const Carteira: React.FC = () => {
   }>({ open: false });
 
   const [simAdmins, setSimAdmins] = useState<Array<{ id: string; name: string }>>([]);
-  const [simTables, setSimTables] = useState<
-    Array<{
-      id: string;
-      admin_id: string;
-      segmento: string;
-      nome_tabela: string;
-      faixa_min?: number | null;
-      faixa_max?: number | null;
-      prazo_limite?: number | null;
-    }>
-  >([]);
-
   const [users, setUsers] = useState<AppUser[]>([]);
   const [selectedSeller, setSelectedSeller] = useState<string>("");
   const [leadSearch, setLeadSearch] = useState<string>("");
@@ -709,8 +699,16 @@ const Carteira: React.FC = () => {
         } catch {}
         setIsAdmin(adminFlag);
 
-        const [{ data: lds }, pend, enc, { data: admins }, { data: tables }, { data: us }] = await Promise.all([
-          supabase.from("leads").select("id,nome,telefone,email").order("nome", { ascending: true }),
+        const [{ data: lds }, pend, enc, { data: admins }, { data: us }] = await Promise.all([
+          (async()=>{
+            const data:Lead[]=[]
+            for(;;){
+              const page=await supabase.from("leads").select("id,nome,telefone,email").order("nome").order("id").range(data.length,data.length+499)
+              if(page.error)throw page.error
+              data.push(...(page.data||[]))
+              if(!page.data?.length||page.data.length<500)return {data}
+            }
+          })(),
           (async () => {
             const q = supabase.from("vendas").select("*").eq("status", "nova").order("created_at", { ascending: false });
             if (!adminFlag) q.eq("vendedor_id", uid);
@@ -724,7 +722,6 @@ const Carteira: React.FC = () => {
             return data;
           })(),
           supabase.from("sim_admins").select("id,name").order("name", { ascending: true }),
-          supabase.from("sim_tables").select("id,admin_id,segmento,nome_tabela,faixa_min,faixa_max,prazo_limite"),
           supabase.from("users").select("id,nome,email,role,auth_user_id").eq("is_active", true).order("nome", { ascending: true }),
         ]);
 
@@ -736,7 +733,6 @@ const Carteira: React.FC = () => {
         setEncarteiradas((enc ?? []) as Venda[]);
 
         setSimAdmins((admins ?? []) as any);
-        setSimTables((tables ?? []) as any);
         setUsers((us ?? []) as AppUser[]);
 
         const myUserRow = (us ?? []).find((u: any) => u.auth_user_id === uid || u.email === uemail);
@@ -830,16 +826,6 @@ const Carteira: React.FC = () => {
 
   const onFormChange = (k: keyof Venda, val: any) => setForm((f) => ({ ...f, [k]: val }));
 
-  async function insertVenda(payload: any) {
-    const { error } = await supabase.from("vendas").insert(payload as any);
-    if (error && /data_nascimento/.test(error.message || "")) {
-      const { error: e2 } = await supabase.from("vendas").insert({ ...payload, data_nascimento: undefined } as any);
-      if (e2) throw e2;
-      return;
-    }
-    if (error) throw error;
-  }
-
   async function updateVenda(id: string, patch: any) {
     const { error } = await supabase.from("vendas").update(patch as any).eq("id", id);
     if (error && /data_nascimento/.test(error.message || "")) {
@@ -856,7 +842,7 @@ const Carteira: React.FC = () => {
     const { data: cliente } = await supabase.from("clientes").select("cpf,data_nascimento").eq("lead_id", leadId).maybeSingle();
 
     if (cliente?.cpf || cliente?.data_nascimento) {
-      setForm((f) => ({
+      setForm((f) => f.lead_id!==leadId?f:({
         ...f,
         cpf: cliente.cpf ?? f.cpf,
         data_nascimento: cliente.data_nascimento ?? f.data_nascimento,
@@ -866,7 +852,7 @@ const Carteira: React.FC = () => {
 
     const { data: lastVenda } = await supabase
       .from("vendas")
-      .select("cpf,data_nascimento,administradora,produto,tabela")
+      .select("cpf,data_nascimento:nascimento,administradora,produto,tabela")
       .eq("lead_id", leadId)
       .eq("status", "encarteirada")
       .order("encarteirada_em", { ascending: false })
@@ -874,7 +860,7 @@ const Carteira: React.FC = () => {
       .maybeSingle();
 
     if (lastVenda) {
-      setForm((f) => ({
+      setForm((f) => f.lead_id!==leadId?f:({
         ...f,
         cpf: lastVenda.cpf ?? f.cpf,
         data_nascimento: lastVenda.data_nascimento ?? f.data_nascimento,
@@ -912,39 +898,39 @@ const Carteira: React.FC = () => {
   }, [loading, leads, prefillFromLead]);
 
   const registrarVenda = async () => {
+    if(savingSale)return
     try {
       if (!form.lead_id) throw new Error("Selecione o Lead.");
       if (!form.cpf?.trim()) throw new Error("CPF/CNPJ é obrigatório.");
       if (!validateCPF(form.cpf)) throw new Error("CPF ou CNPJ inválido.");
-      if (!form.numero_proposta?.trim()) throw new Error("Número da proposta é obrigatório.");
-
-      const valor = Number((form.valor_venda as any)?.toString().replace(/\./g, "").replace(",", "."));
-      if (Number.isNaN(valor)) throw new Error("Valor inválido.");
-
-      const segmento = normalizeProdutoToSegmento(form.produto as Produto);
-      const payload: Partial<Venda> = {
-        lead_id: form.lead_id,
-        cpf: onlyDigits(form.cpf!),
-        data_venda: form.data_venda!,
-        vendedor_id: userId,
-        produto: form.produto as Produto,
-        administradora: (form.administradora as Administradora) || "",
-        forma_venda: form.forma_venda as FormaVenda,
-        numero_proposta: form.numero_proposta!,
-        valor_venda: valor,
-        tipo_venda: (form.tipo_venda as any) ?? "Normal",
-        descricao: form.descricao ?? "",
-        status: "nova",
-        tabela: form.tabela || null,
-        segmento: segmento ?? undefined,
-        data_nascimento: form.data_nascimento || null,
-        grupo: form.tipo_venda === "Bolsão" ? form.grupo || "" : null,
-        codigo: "00",
-      };
-
-      if (form.tipo_venda === "Bolsão" && !form.grupo?.trim()) throw new Error("Informe o número do Grupo (Bolsão).");
-
-      await insertVenda(payload);
+      if(!userId||!form.data_venda)throw Error('Confira o vendedor e a data da venda.')
+      validate(draft,form.lead_id)
+      const lote=crypto.randomUUID()
+      const {propostas,...shared}=draft
+      const payload=propostas.map((p:any)=>{
+        const s=draft.simulacoes.length===1?draft.simulacoes[0]:draft.simulacoes.find((x:any)=>x.id===p.ref)
+        if(!s)throw Error('Selecione a simulação de referência de cada proposta.')
+        const administradora=simAdmins.find(a=>a.id===s.admin_id)?.name
+        if(!administradora)throw Error('Administradora da simulação não encontrada.')
+        const produto=PRODUTOS.find(x=>produtoMatchesTableSegment(x,s.segmento))||
+          (/^auto/i.test(s.segmento)?'Automóvel':s.segmento)
+        const grupo=form.tipo_venda==='Bolsão'?form.grupo?.trim()||s.grupo:null
+        if(form.tipo_venda==='Bolsão'&&!grupo)throw Error('Informe o grupo do Bolsão.')
+        return {
+          lead_id:form.lead_id,cpf:onlyDigits(form.cpf!),nascimento:form.data_nascimento||null,
+          telefone:leadMap[form.lead_id!]?.telefone||null,data_venda:form.data_venda,vendedor_id:userId,
+          administradora,produto,segmento:normalizeProdutoToSegmento(produto),tabela:s.nome_tabela,
+          numero_proposta:p.numero.trim(),valor_venda:cents(p.valor)/100,
+          forma_venda:s.forma_contratacao||'A confirmar',tipo_venda:form.tipo_venda,
+          descricao:form.descricao,status:'nova',grupo,codigo:'00',
+          registro_comercial:{...shared,lote,referencia:s.id,totaisCentavos:totals(draft)}
+        }
+      })
+      setSavingSale(true)
+      const {error}=await supabase.from('vendas').insert(payload)
+      if(error)throw Error(error.code==='23505'?'Uma proposta já existe. Nenhuma venda deste lote foi registrada.':error.message)
+      setDraft(initial())
+      alert(payload.length===1?'Venda registrada.':payload.length+' vendas registradas.')
 
       const pendQuery = supabase.from("vendas").select("*").eq("status", "nova").order("created_at", { ascending: false });
       if (!isAdmin) pendQuery.eq("vendedor_id", userId);
@@ -965,13 +951,13 @@ const Carteira: React.FC = () => {
       });
 
       setLeadSearch("");
-      setShowModal(false);
+      closeSale()
     } catch (e: any) {
       alert(e.message ?? "Erro ao registrar venda.");
-    }
+    } finally {setSavingSale(false)}
   };
 
-  const encarteirar = async (vendaId: string, grupo: string, cota: string, codigo: string) => {
+  const encarteirar = async (vendaId: string, grupo: string, cota: string, codigo: string, contrato?: any) => {
     try {
       if (!isAdmin) throw new Error("Somente administradores podem encarteirar.");
       if (!grupo?.trim() || !cota?.trim() || !codigo?.trim()) throw new Error("Preencha Grupo, Cota e Código.");
@@ -983,14 +969,14 @@ const Carteira: React.FC = () => {
       const { error } = await supabase
         .from("vendas")
         .update({
-          grupo,
+          ...(contrato?{conferencia_contrato:contrato,forma_venda:contrato.forma}:{}), grupo,
           cota,
           codigo,
           status: "encarteirada",
           encarteirada_em: new Date().toISOString(),
           segmento: segmento ?? undefined,
         })
-        .eq("id", vendaId);
+        .eq("id", vendaId).eq('status','nova').select('id').single();
 
       if (error) throw error;
 
@@ -1052,6 +1038,7 @@ const Carteira: React.FC = () => {
       if (novo.numero_proposta && !novo.numero_proposta.trim()) throw new Error("Informe o número da proposta.");
 
       const patch: any = { ...novo };
+      if(reference(venda)&&patch.lead_id&&patch.lead_id!==venda.lead_id)throw Error('A simulação pertence ao cliente original. Registre novamente para mudar de cliente.')
       if (patch.cpf) patch.cpf = onlyDigits(patch.cpf);
       if (patch.valor_venda != null) {
         const valor = Number(patch.valor_venda);
@@ -1073,45 +1060,6 @@ const Carteira: React.FC = () => {
     }
   };
 
-  const tabelaOptions = useMemo(() => {
-    const prod = (form.produto as Produto) || "Automóvel";
-    const admName = (form.administradora as string) || "";
-    const admId = simAdmins.find((a) => a.name === admName)?.id;
-
-    const filtered = simTables.filter((t) => {
-      if (admId && t.admin_id !== admId) return false;
-      return produtoMatchesTableSegment(prod, t.segmento);
-    });
-
-    const seen = new Set<string>();
-    const unique = filtered.filter((t) => {
-      const key = normalizeTableName(t.nome_tabela);
-      if (!key) return false;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-
-    return unique;
-  }, [form.produto, form.administradora, simTables, simAdmins]);
-
-  const produtoOptionsForAdmin: Produto[] = useMemo(() => {
-    const admName = (form.administradora as string) || "";
-    const admId = simAdmins.find((a) => a.name === admName)?.id;
-    if (!admId) return PRODUTOS;
-
-    const segSet = new Set(simTables.filter((t) => t.admin_id === admId).map((t) => normalizeSegmentLabel(t.segmento)));
-
-    const filtered = PRODUTOS.filter((p) => {
-      const candidates = segmentCandidatesForProduto(p);
-      return candidates.some((c) => segSet.has(c));
-    });
-
-    return filtered.length ? filtered : PRODUTOS;
-  }, [form.administradora, simAdmins, simTables]);
-
-  const adminOptions = useMemo(() => simAdmins.map((a) => a.name), [simAdmins]);
-
   const filteredLeads = useMemo(() => {
     if (!leadSearch.trim()) return leads;
     const s = leadSearch.toLowerCase();
@@ -1125,7 +1073,8 @@ const Carteira: React.FC = () => {
   }, [transferSearch, leads]);
 
   const onSelectLead = async (leadId: string) => {
-    onFormChange("lead_id", leadId);
+    setDraft(initial())
+    setForm(f=>({...f,lead_id:leadId,cpf:'',data_nascimento:'',grupo:'',descricao:''}))
     await prefillFromLead(leadId);
   };
 
@@ -1304,8 +1253,6 @@ const Carteira: React.FC = () => {
   if (loading) return <div className="p-6 text-sm text-gray-600">Carregando carteira…</div>;
   if (err) return <div className="p-6 text-red-600">Erro: {err}</div>;
 
-  const tabelaOptionsForForm = tabelaOptions;
-  const adminOptionsNames = adminOptions.length ? adminOptions : ["Embracon", "Banco do Brasil", "HS Consórcios", "Âncora", "Maggi"];
   const selectedTransferLead = transferLeadId ? leadMap[transferLeadId] : undefined;
 
   return (
@@ -1316,7 +1263,7 @@ const Carteira: React.FC = () => {
           <p className="text-gray-500 text-sm">Gerencie vendas e encarteiramento.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => setShowModal(true)} className="px-4 py-2 rounded-xl bg-[#1E293F] text-white hover:opacity-90">
+          <button onClick={() => navigate('/registrar-venda')} className="px-4 py-2 rounded-xl bg-[#1E293F] text-white hover:opacity-90">
             + Nova Venda
           </button>
 
@@ -1416,12 +1363,12 @@ const Carteira: React.FC = () => {
 
       {showModal && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-2xl w-full max-w-3xl p-5 space-y-4">
+          <div className="bg-white rounded-2xl w-full max-w-5xl max-h-[94dvh] overflow-y-auto p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-xl font-semibold">Nova Venda</h3>
+              <h3 className="text-xl font-semibold">Registrar Venda</h3>
               <button
                 onClick={() => {
-                  setShowModal(false);
+                  closeSale();
                   setLeadSearch("");
                 }}
                 className="text-gray-500 hover:text-gray-800"
@@ -1471,84 +1418,7 @@ const Carteira: React.FC = () => {
                 <input className="w-full border rounded-xl px-3 py-2 bg-gray-50" value={userName} readOnly />
               </div>
 
-              <div>
-                <label className="text-sm text-gray-600">Administradora</label>
-                <select
-                  className="w-full border rounded-xl px-3 py-2"
-                  value={(form.administradora as string) ?? ""}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    setForm((f) => {
-                      const admId = simAdmins.find((a) => a.name === value)?.id;
-                      let nextProduto = f.produto as Produto;
-
-                      if (admId) {
-                        const segSet = new Set(simTables.filter((t) => t.admin_id === admId).map((t) => normalizeSegmentLabel(t.segmento)));
-
-                        const allowed = PRODUTOS.filter((p) => {
-                          const candidates = segmentCandidatesForProduto(p);
-                          return candidates.some((c) => segSet.has(c));
-                        });
-
-                        if (allowed.length && !allowed.includes(nextProduto as Produto)) nextProduto = allowed[0];
-                      }
-
-                      return { ...f, administradora: value, produto: nextProduto, tabela: "" };
-                    });
-                  }}
-                >
-                  <option value="">Selecione a administradora…</option>
-                  {adminOptionsNames.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Produto (Segmento)</label>
-                <select className="w-full border rounded-xl px-3 py-2" value={form.produto as Produto} onChange={(e) => onFormChange("produto", e.target.value as Produto)}>
-                  {produtoOptionsForAdmin.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Tabela</label>
-                <select className="w-full border rounded-xl px-3 py-2" value={form.tabela ?? ""} onChange={(e) => onFormChange("tabela", e.target.value)} disabled={tabelaOptionsForForm.length === 0}>
-                  <option value="">{tabelaOptionsForForm.length ? "Selecione a tabela…" : "Sem tabelas para este segmento"}</option>
-                  {tabelaOptionsForForm.map((t) => (
-                    <option key={t.id} value={t.nome_tabela}>
-                      {t.nome_tabela}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Forma da Venda</label>
-                <select className="w-full border rounded-xl px-3 py-2" value={form.forma_venda as FormaVenda} onChange={(e) => onFormChange("forma_venda", e.target.value as FormaVenda)}>
-                  {FORMAS.map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Número da Proposta *</label>
-                <input className="w-full border rounded-xl px-3 py-2" value={form.numero_proposta ?? ""} onChange={(e) => onFormChange("numero_proposta", e.target.value)} />
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Valor da Venda</label>
-                <input className="w-full border rounded-xl px-3 py-2" value={(form.valor_venda as any) ?? ""} onChange={(e) => onFormChange("valor_venda", e.target.value)} placeholder="R$ 0,00" />
-              </div>
+              <Commercial key={form.lead_id||'none'} lead={form.lead_id} d={draft} set={setDraft} admins={simAdmins}/>
 
               <div>
                 <label className="text-sm text-gray-600">Tipo da Venda</label>
@@ -1575,14 +1445,14 @@ const Carteira: React.FC = () => {
             <div className="flex items-center justify-end gap-3">
               <button
                 onClick={() => {
-                  setShowModal(false);
+                  closeSale();
                   setLeadSearch("");
                 }}
                 className="px-4 py-2 rounded-xl border"
               >
                 Cancelar
               </button>
-              <button onClick={registrarVenda} className="px-4 py-2 rounded-xl bg-[#A11C27] text-white hover:opacity-90">
+              <button disabled={savingSale} onClick={registrarVenda} className="px-4 py-2 rounded-xl bg-[#A11C27] text-white hover:opacity-90">
                 Registrar Venda
               </button>
             </div>
@@ -1722,6 +1592,7 @@ const Carteira: React.FC = () => {
                     <div>{formatDateBR(v.inad_revertida_em)}</div>
                   </div>
 
+                  <Summary v={v}/>
                   <div className="md:col-span-2">
                     <div className="text-gray-500">Descrição</div>
                     <div className="whitespace-pre-wrap">{v.descricao ?? "—"}</div>

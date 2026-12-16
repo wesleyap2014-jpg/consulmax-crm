@@ -255,7 +255,7 @@ export const ACCESS_GUIDES: GuideDefinition[] = [
     group: "pos",
     label: "Carteira",
     path: "/carteira",
-    pathPrefixes: ["/carteira"],
+    pathPrefixes: ["/carteira", "/registrar-venda"],
     description: "Acompanhamento da carteira de vendas, clientes, contemplação e pós-venda.",
     information: [
       { key: "sales", label: "Ver vendas e cotas" },

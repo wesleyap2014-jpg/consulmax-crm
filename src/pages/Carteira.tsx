@@ -688,7 +688,7 @@ const Carteira: React.FC = () => {
 
       if (error) throw error;
 
-      const [{ data: pend }, { data: enc }] = await Promise.all([
+      const [pend, enc] = await Promise.all([
         (async () => {
           const q = supabase.from("vendas").select("*").eq("status", "nova").order("created_at", { ascending: false });
           if (!isAdmin) q.eq("vendedor_id", userId);

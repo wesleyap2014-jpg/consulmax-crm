@@ -4,7 +4,7 @@ import { supabase } from "@/lib/supabaseClient";
 const input =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
 const panel =
-  "md:col-span-2 rounded-xl border border-slate-200 p-4 space-y-3 text-sm";
+  "md:col-span-2 rounded-xl bg-white border border-slate-200 p-4 space-y-3 text-sm";
 const grid = "grid gap-3 sm:grid-cols-2 lg:grid-cols-3";
 const money = (n: number) =>
   n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -59,6 +59,7 @@ export function validate(d: any, lead: string) {
     if (seen.has(key)) throw Error("Número de proposta repetido.");
     seen.add(key);
   }
+  if (d.objetivo && !d.detalhe?.trim()) throw Error("Preencha o detalhamento do objetivo do cliente.");
   if (
     ![
       d.objetivo,
@@ -147,7 +148,7 @@ function Mirror({ s }: { s: any }) {
         </div>
       )}
       <div>
-        {s.modelo_lance || "Modalidade não informada"} ·{" "}
+        Estratégia da simulação · {s.modelo_lance || "Modalidade não informada"} ·{" "}
         {rate(s.lance_ofertado_pct) || "—"}% · {show(s.lance_ofertado_valor)}
       </div>
       <div>
@@ -248,7 +249,7 @@ export function Commercial({ lead, d, set, admins }: any) {
               Remover #{s.code}
             </button>
             <div className="font-medium">
-              {name(s)} · {s.segmento}
+              Administradora · {name(s)} · {s.segmento}
             </div>
             <Mirror s={s} />
           </div>
@@ -364,7 +365,7 @@ export function Commercial({ lead, d, set, admins }: any) {
             "Expansão empresarial",
             "Outro",
           ])}
-          {field(d, set, "detalhe", "Detalhamento do objetivo")}
+          {field(d, set, "detalhe", "Detalhamento do objetivo *")}
           {field(d, set, "necessidade", "Prazo para utilização", [
             "Sem prazo definido",
             "Até 6 meses",
@@ -676,3 +677,4 @@ export function Review({ v, grupo, close, save }: any) {
     </div>
   );
 }
+

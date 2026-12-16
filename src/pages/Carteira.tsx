@@ -1,20 +1,11 @@
 // src/pages/Carteira.tsx
-import {Commercial, Review, Summary, initial, validate, cents, totals, reference} from './RegistroComercial'
+import {type Lead,type Produto,PRODUTOS,onlyDigits,formatCPF,validateCPF,normalizeProdutoToSegmento,emptyLanceStrategy,lanceConfigForAdmin} from './vendaDados'
+import {Review, Summary, reference} from './RegistroComercial'
 import { useNavigate } from 'react-router-dom'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { portfolioDateInputToISO, portfolioDay } from "@/lib/portfolioMetrics";
 
-type Lead = { id: string; nome: string; telefone?: string | null; email?: string | null };
-
-type Produto =
-  | "Automóvel"
-  | "Imóvel"
-  | "Serviço"
-  | "Motocicleta"
-  | "Pesados"
-  | "Imóvel Estendido"
-  | "Consórcio Ouro";
 
 type FormaVenda = "Parcela Cheia" | "Reduzida 25%" | "Reduzida 50%";
 type Administradora = string;
@@ -32,6 +23,7 @@ type Venda = {
   valor_venda: number;
   tipo_venda: "Normal" | "Contemplada" | "Bolsão";
   descricao: string | null;
+  estrategia_lance?: any | null;
   status: "nova" | "encarteirada";
   grupo: string | null;
   cota: string | null;
@@ -60,15 +52,6 @@ type AppUser = {
   auth_user_id?: string | null;
 };
 
-const PRODUTOS: Produto[] = [
-  "Automóvel",
-  "Imóvel",
-  "Serviço",
-  "Motocicleta",
-  "Pesados",
-  "Imóvel Estendido",
-  "Consórcio Ouro",
-];
 
 const FORMAS: FormaVenda[] = ["Parcela Cheia", "Reduzida 25%", "Reduzida 50%"];
 
@@ -81,7 +64,6 @@ const currency = (n: number) =>
 
 const isAtiva = (codigo: string | null) => (codigo?.trim() ?? "") === "00";
 
-const onlyDigits = (s: string) => (s || "").replace(/\D/g, "");
 
 const formatDateBR = (isoDate?: string | null) => {
   if (!isoDate) return "—";
@@ -103,136 +85,6 @@ const formatDateTimeBR = (isoDate?: string | null) => {
 
 const isoFromDateInput = portfolioDateInputToISO;
 
-const formatCPF = (s: string) => {
-  const d = onlyDigits(s);
-
-  if (d.length <= 11) {
-    const cpf = d.slice(0, 11);
-    const p1 = cpf.slice(0, 3);
-    const p2 = cpf.slice(3, 6);
-    const p3 = cpf.slice(6, 9);
-    const p4 = cpf.slice(9, 11);
-
-    if (cpf.length <= 3) return p1;
-    if (cpf.length <= 6) return `${p1}.${p2}`;
-    if (cpf.length <= 9) return `${p1}.${p2}.${p3}`;
-    return `${p1}.${p2}.${p3}-${p4}`;
-  }
-
-  const cnpj = d.slice(0, 14);
-  const p1 = cnpj.slice(0, 2);
-  const p2 = cnpj.slice(2, 5);
-  const p3 = cnpj.slice(5, 8);
-  const p4 = cnpj.slice(8, 12);
-  const p5 = cnpj.slice(12, 14);
-
-  if (cnpj.length <= 2) return p1;
-  if (cnpj.length <= 5) return `${p1}.${p2}`;
-  if (cnpj.length <= 8) return `${p1}.${p2}.${p3}`;
-  if (cnpj.length <= 12) return `${p1}.${p2}.${p3}/${p4}`;
-  return `${p1}.${p2}.${p3}/${p4}-${p5}`;
-};
-
-const validateCPF = (doc: string) => {
-  const d = onlyDigits(doc);
-
-  if (d.length === 11) {
-    if (/^(\d)\1{10}$/.test(d)) return false;
-    const calc = (base: string, factor: number) => {
-      let sum = 0;
-      for (let i = 0; i < base.length; i++) sum += parseInt(base[i], 10) * (factor - i);
-      const rest = (sum * 10) % 11;
-      return rest === 10 ? 0 : rest;
-    };
-    const d1 = calc(d.slice(0, 9), 10);
-    const d2 = calc(d.slice(0, 10), 11);
-    return d1 === parseInt(d[9], 10) && d2 === parseInt(d[10], 10);
-  }
-
-  if (d.length === 14) {
-    if (/^(\d)\1{13}$/.test(d)) return false;
-
-    const calc = (weights: number[], digits: string) => {
-      let sum = 0;
-      for (let i = 0; i < weights.length; i++) sum += weights[i] * parseInt(digits[i], 10);
-      const rest = sum % 11;
-      return rest < 2 ? 0 : 11 - rest;
-    };
-
-    const w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-    const w2 = [6, ...w1];
-
-    const d1 = calc(w1, d.slice(0, 12));
-    const d2 = calc(w2, d.slice(0, 13));
-
-    return d1 === parseInt(d[12], 10) && d2 === parseInt(d[13], 10);
-  }
-
-  return false;
-};
-
-function normalizeProdutoToSegmento(produto: Produto | string | null | undefined): string | null {
-  const p = (produto || "").toString().trim();
-  if (!p) return null;
-  if (p === "Imóvel Estendido") return "Imóvel";
-  if (p === "Serviço") return "Serviços";
-  return p;
-}
-
-function normalizeSegmentLabel(s: string | null | undefined): string {
-  return (s || "")
-    .toString()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
-}
-
-function segmentCandidatesForProduto(produto: Produto | string | null | undefined): string[] {
-  const p = (produto || "").toString().trim();
-  if (!p) return [];
-
-  const key = (x: string) => normalizeSegmentLabel(x);
-  const set = new Set<string>();
-
-  const add = (x: string) => {
-    const k = key(x);
-    if (k) set.add(k);
-  };
-
-  add(p);
-
-  if (p === "Automóvel") {
-    add("Automóveis");
-  } else if (p === "Imóvel") {
-    add("Imóveis");
-  } else if (p === "Imóvel Estendido") {
-    add("Imóveis Estendidos");
-    add("Imóvel-Estendido");
-    add("Imóveis-Estendidos");
-  } else if (p === "Serviço") {
-    add("Serviços");
-    add("Servico");
-    add("Servicos");
-  } else if (p === "Motocicleta") {
-    add("Motocicletas");
-  } else if (p === "Pesados") {
-    add("Pesado");
-  } else if (p === "Consórcio Ouro") {
-    add("Consorcio Ouro");
-    add("Consórcio de Ouro");
-    add("Consorcio de Ouro");
-  }
-
-  return Array.from(set);
-}
-
-function produtoMatchesTableSegment(produto: Produto, tableSegment: string | null | undefined): boolean {
-  const segNorm = normalizeSegmentLabel(tableSegment);
-  if (!segNorm) return false;
-  const candidates = segmentCandidatesForProduto(produto);
-  return candidates.includes(segNorm);
-}
 
 const parsePct4 = (raw: string): number | null => {
   const s = (raw || "")
@@ -592,11 +444,12 @@ const EditarVendaPendenteModal: React.FC<EditarVendaPendenteModalProps> = ({ ope
 
 type CotaEditMode = "pick" | "cota_codigo" | "contemplacao" | "inad" | "transfer";
 
-const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
-  const navigate=useNavigate()
-  const [draft,setDraft]=useState<any>(initial)
-  const [savingSale,setSavingSale]=useState(false)
-  const closeSale=()=>{setShowModal(false);if(registrar)navigate('/carteira')}
+
+const Carteira: React.FC = () => {
+ const navigate=useNavigate()
+ useEffect(()=>{
+   if(new URLSearchParams(window.location.search).has("lead_id"))navigate("/registrar-venda"+window.location.search,{replace:true})
+ },[navigate])
   const [userId, setUserId] = useState<string>("");
   const [userEmail, setUserEmail] = useState<string>("");
   const [userName, setUserName] = useState<string>("");
@@ -613,20 +466,6 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
   const [q, setQ] = useState<string>("");
   const [showCarteira, setShowCarteira] = useState<boolean>(true);
 
-  const [showModal, setShowModal] = useState<boolean>(registrar);
-  const opportunitySalePrefillHandled = useRef(false);
-  const [form, setForm] = useState<Partial<Venda>>({
-    cpf: "",
-    data_venda: new Date().toISOString().slice(0, 10),
-    produto: "Automóvel",
-    administradora: "",
-    forma_venda: "Parcela Cheia",
-    tipo_venda: "Normal",
-    descricao: "",
-    grupo: "",
-    tabela: "",
-    data_nascimento: "",
-  });
 
   const [editVendaModal, setEditVendaModal] = useState<{ open: boolean; venda?: Venda }>({ open: false });
 
@@ -636,10 +475,8 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
     lead?: Lead;
   }>({ open: false });
 
-  const [simAdmins, setSimAdmins] = useState<Array<{ id: string; name: string }>>([]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [selectedSeller, setSelectedSeller] = useState<string>("");
-  const [leadSearch, setLeadSearch] = useState<string>("");
 
   const [transferModal, setTransferModal] = useState<{ open: boolean; venda?: Venda }>({ open: false });
   const [transferLeadId, setTransferLeadId] = useState<string>("");
@@ -675,10 +512,6 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
   };
 
   useEffect(() => {
-    setForm((f) => ({ ...f, tabela: "" }));
-  }, [form.produto]);
-
-  useEffect(() => {
     (async () => {
       try {
         setLoading(true);
@@ -699,7 +532,7 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
         } catch {}
         setIsAdmin(adminFlag);
 
-        const [{ data: lds }, pend, enc, { data: admins }, { data: us }] = await Promise.all([
+        const [{ data: lds }, pend, enc, { data: us }] = await Promise.all([
           (async()=>{
             const data:Lead[]=[]
             for(;;){
@@ -721,7 +554,6 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
             const { data } = await q;
             return data;
           })(),
-          supabase.from("sim_admins").select("id,name").order("name", { ascending: true }),
           supabase.from("users").select("id,nome,email,role,auth_user_id").eq("is_active", true).order("nome", { ascending: true }),
         ]);
 
@@ -732,7 +564,6 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
         setPendentes((pend ?? []) as Venda[]);
         setEncarteiradas((enc ?? []) as Venda[]);
 
-        setSimAdmins((admins ?? []) as any);
         setUsers((us ?? []) as AppUser[]);
 
         const myUserRow = (us ?? []).find((u: any) => u.auth_user_id === uid || u.email === uemail);
@@ -824,8 +655,6 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
     return Object.values(map).sort((a, b) => a.cliente.nome.localeCompare(b.cliente.nome, "pt-BR", { sensitivity: "base" }));
   }, [encarteiradasFiltradas, leadMap]);
 
-  const onFormChange = (k: keyof Venda, val: any) => setForm((f) => ({ ...f, [k]: val }));
-
   async function updateVenda(id: string, patch: any) {
     const { error } = await supabase.from("vendas").update(patch as any).eq("id", id);
     if (error && /data_nascimento/.test(error.message || "")) {
@@ -835,127 +664,6 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
     }
     if (error) throw error;
   }
-
-  const prefillFromLead = useCallback(async (leadId: string) => {
-    if (!leadId) return;
-
-    const { data: cliente } = await supabase.from("clientes").select("cpf,data_nascimento").eq("lead_id", leadId).maybeSingle();
-
-    if (cliente?.cpf || cliente?.data_nascimento) {
-      setForm((f) => f.lead_id!==leadId?f:({
-        ...f,
-        cpf: cliente.cpf ?? f.cpf,
-        data_nascimento: cliente.data_nascimento ?? f.data_nascimento,
-      }));
-      return;
-    }
-
-    const { data: lastVenda } = await supabase
-      .from("vendas")
-      .select("cpf,data_nascimento:nascimento,administradora,produto,tabela")
-      .eq("lead_id", leadId)
-      .eq("status", "encarteirada")
-      .order("encarteirada_em", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    if (lastVenda) {
-      setForm((f) => f.lead_id!==leadId?f:({
-        ...f,
-        cpf: lastVenda.cpf ?? f.cpf,
-        data_nascimento: lastVenda.data_nascimento ?? f.data_nascimento,
-        administradora: lastVenda.administradora ?? f.administradora,
-        produto: (lastVenda.produto as Produto) ?? f.produto,
-        tabela: lastVenda.tabela ?? f.tabela,
-      }));
-    }
-  }, []);
-
-  useEffect(() => {
-    if (loading || opportunitySalePrefillHandled.current) return;
-
-    const params = new URLSearchParams(window.location.search);
-    const leadId = params.get("lead_id");
-    if (!leadId) {
-      opportunitySalePrefillHandled.current = true;
-      return;
-    }
-    if (!leads.some((lead) => lead.id === leadId)) return;
-
-    opportunitySalePrefillHandled.current = true;
-    setForm((current) => ({ ...current, lead_id: leadId }));
-    setShowModal(true);
-    void prefillFromLead(leadId);
-
-    params.delete("lead_id");
-    params.delete("opportunity_id");
-    const nextSearch = params.toString();
-    window.history.replaceState(
-      null,
-      "",
-      `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`,
-    );
-  }, [loading, leads, prefillFromLead]);
-
-  const registrarVenda = async () => {
-    if(savingSale)return
-    try {
-      if (!form.lead_id) throw new Error("Selecione o Lead.");
-      if (!form.cpf?.trim()) throw new Error("CPF/CNPJ é obrigatório.");
-      if (!validateCPF(form.cpf)) throw new Error("CPF ou CNPJ inválido.");
-      if(!userId||!form.data_venda)throw Error('Confira o vendedor e a data da venda.')
-      validate(draft,form.lead_id)
-      const lote=crypto.randomUUID()
-      const {propostas,...shared}=draft
-      const payload=propostas.map((p:any)=>{
-        const s=draft.simulacoes.length===1?draft.simulacoes[0]:draft.simulacoes.find((x:any)=>x.id===p.ref)
-        if(!s)throw Error('Selecione a simulação de referência de cada proposta.')
-        const administradora=simAdmins.find(a=>a.id===s.admin_id)?.name
-        if(!administradora)throw Error('Administradora da simulação não encontrada.')
-        const produto=PRODUTOS.find(x=>produtoMatchesTableSegment(x,s.segmento))||
-          (/^auto/i.test(s.segmento)?'Automóvel':s.segmento)
-        const grupo=form.tipo_venda==='Bolsão'?form.grupo?.trim()||s.grupo:null
-        if(form.tipo_venda==='Bolsão'&&!grupo)throw Error('Informe o grupo do Bolsão.')
-        return {
-          lead_id:form.lead_id,cpf:onlyDigits(form.cpf!),nascimento:form.data_nascimento||null,
-          telefone:leadMap[form.lead_id!]?.telefone||null,data_venda:form.data_venda,vendedor_id:userId,
-          administradora,produto,segmento:normalizeProdutoToSegmento(produto),tabela:s.nome_tabela,
-          numero_proposta:p.numero.trim(),valor_venda:cents(p.valor)/100,
-          forma_venda:s.forma_contratacao||'A confirmar',tipo_venda:form.tipo_venda,
-          descricao:form.descricao,status:'nova',grupo,codigo:'00',
-          registro_comercial:{...shared,lote,referencia:s.id,totaisCentavos:totals(draft)}
-        }
-      })
-      setSavingSale(true)
-      const {error}=await supabase.from('vendas').insert(payload)
-      if(error)throw Error(error.code==='23505'?'Uma proposta já existe. Nenhuma venda deste lote foi registrada.':error.message)
-      setDraft(initial())
-      alert(payload.length===1?'Venda registrada.':payload.length+' vendas registradas.')
-
-      const pendQuery = supabase.from("vendas").select("*").eq("status", "nova").order("created_at", { ascending: false });
-      if (!isAdmin) pendQuery.eq("vendedor_id", userId);
-      const { data: pend } = await pendQuery;
-      setPendentes((pend ?? []) as Venda[]);
-
-      setForm({
-        cpf: "",
-        data_venda: new Date().toISOString().slice(0, 10),
-        produto: "Automóvel",
-        administradora: simAdmins[0]?.name ?? "",
-        forma_venda: "Parcela Cheia",
-        tipo_venda: "Normal",
-        descricao: "",
-        grupo: "",
-        tabela: "",
-        data_nascimento: "",
-      });
-
-      setLeadSearch("");
-      closeSale()
-    } catch (e: any) {
-      alert(e.message ?? "Erro ao registrar venda.");
-    } finally {setSavingSale(false)}
-  };
 
   const encarteirar = async (vendaId: string, grupo: string, cota: string, codigo: string, contrato?: any) => {
     try {
@@ -1060,23 +768,11 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
     }
   };
 
-  const filteredLeads = useMemo(() => {
-    if (!leadSearch.trim()) return leads;
-    const s = leadSearch.toLowerCase();
-    return leads.filter((l) => l.nome.toLowerCase().includes(s));
-  }, [leadSearch, leads]);
-
   const filteredTransferLeads = useMemo(() => {
     if (!transferSearch.trim()) return leads;
     const s = transferSearch.toLowerCase();
     return leads.filter((l) => l.nome.toLowerCase().includes(s));
   }, [transferSearch, leads]);
-
-  const onSelectLead = async (leadId: string) => {
-    setDraft(initial())
-    setForm(f=>({...f,lead_id:leadId,cpf:'',data_nascimento:'',grupo:'',descricao:''}))
-    await prefillFromLead(leadId);
-  };
 
   const openTransfer = (v: Venda) => {
     setTransferModal({ open: true, venda: v });
@@ -1359,105 +1055,6 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
             <ClienteBloco key={group.cliente.id} group={group} isAdmin={isAdmin} onViewVenda={(v) => openViewVenda(v, leadMap[v.lead_id])} onOpenCotaEditor={openCotaEditor} />
           ))}
         </section>
-      )}
-
-      {showModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-2xl w-full max-w-5xl max-h-[94dvh] overflow-y-auto p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xl font-semibold">Registrar Venda</h3>
-              <button
-                onClick={() => {
-                  closeSale();
-                  setLeadSearch("");
-                }}
-                className="text-gray-500 hover:text-gray-800"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="md:col-span-2">
-                <label className="text-sm text-gray-600">Pessoa (Lead)</label>
-                <div className="flex flex-col gap-2">
-                  <input className="w-full border rounded-xl px-3 py-2" placeholder="Buscar pelo nome do lead…" value={leadSearch} onChange={(e) => setLeadSearch(e.target.value)} />
-                  <select className="w-full border rounded-xl px-3 py-2" value={form.lead_id ?? ""} onChange={(e) => onSelectLead(e.target.value)}>
-                    <option value="">Selecione um lead…</option>
-                    {filteredLeads.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.nome} {l.telefone ? `• ${l.telefone}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Telefone</label>
-                <input className="w-full border rounded-xl px-3 py-2 bg-gray-50" value={leadMap[form.lead_id as string]?.telefone ?? ""} readOnly />
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">CPF / CNPJ *</label>
-                <input className="w-full border rounded-xl px-3 py-2" value={formatCPF(form.cpf ?? "")} onChange={(e) => onFormChange("cpf", e.target.value)} placeholder="000.000.000-00 ou 00.000.000/0000-00" />
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Data da Venda</label>
-                <input type="date" className="w-full border rounded-xl px-3 py-2" value={form.data_venda ?? ""} onChange={(e) => onFormChange("data_venda", e.target.value)} />
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Data de Nascimento</label>
-                <input type="date" className="w-full border rounded-xl px-3 py-2" value={form.data_nascimento ?? ""} onChange={(e) => onFormChange("data_nascimento", e.target.value)} />
-              </div>
-
-              <div>
-                <label className="text-sm text-gray-600">Vendedor</label>
-                <input className="w-full border rounded-xl px-3 py-2 bg-gray-50" value={userName} readOnly />
-              </div>
-
-              <Commercial key={form.lead_id||'none'} lead={form.lead_id} d={draft} set={setDraft} admins={simAdmins}/>
-
-              <div>
-                <label className="text-sm text-gray-600">Tipo da Venda</label>
-                <select className="w-full border rounded-xl px-3 py-2" value={form.tipo_venda ?? "Normal"} onChange={(e) => onFormChange("tipo_venda", e.target.value)}>
-                  <option>Normal</option>
-                  <option>Contemplada</option>
-                  <option>Bolsão</option>
-                </select>
-              </div>
-
-              {form.tipo_venda === "Bolsão" && (
-                <div>
-                  <label className="text-sm text-gray-600">Grupo (Bolsão)</label>
-                  <input className="w-full border rounded-xl px-3 py-2" value={form.grupo ?? ""} onChange={(e) => onFormChange("grupo", e.target.value)} placeholder="Informe o número do grupo" />
-                </div>
-              )}
-
-              <div className="md:col-span-2">
-                <label className="text-sm text-gray-600">Descrição da Venda</label>
-                <textarea className="w-full border rounded-xl px-3 py-2" rows={3} value={form.descricao ?? ""} onChange={(e) => onFormChange("descricao", e.target.value)} placeholder="Estratégias de contemplação, observações…" />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3">
-              <button
-                onClick={() => {
-                  closeSale();
-                  setLeadSearch("");
-                }}
-                className="px-4 py-2 rounded-xl border"
-              >
-                Cancelar
-              </button>
-              <button disabled={savingSale} onClick={registrarVenda} className="px-4 py-2 rounded-xl bg-[#A11C27] text-white hover:opacity-90">
-                Registrar Venda
-              </button>
-            </div>
-          </div>
-        </div>
       )}
 
       <EditarVendaPendenteModal open={editVendaModal.open} venda={editVendaModal.venda} leads={leads} onClose={() => setEditVendaModal({ open: false, venda: undefined })} onSave={salvarEdicaoPendente} />
@@ -1907,3 +1504,4 @@ const Carteira: React.FC<{registrar?:boolean}> = ({registrar=false}) => {
 };
 
 export default Carteira;
+

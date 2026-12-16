@@ -30,6 +30,7 @@ const PropostasProMax = React.lazy(() => import("./pages/PropostasProMax"));
 const PropostasCadenciado = React.lazy(() => import("./pages/PropostasCadenciado"));
 const TabelasComissoes = React.lazy(() => import("./pages/TabelasComissoes"));
 const Comissoes = React.lazy(() => import("./pages/Comissoes"));
+const RegistrarVenda = React.lazy(() => import("./pages/RegistrarVenda"));
 const Carteira = React.lazy(() => import("./pages/Carteira"));
 const Seguros = React.lazy(() => import("./pages/Seguros"));
 const GiroDeCarteira = React.lazy(() => import("./pages/GiroDeCarteiraV2"));
@@ -180,7 +181,7 @@ export const router = createBrowserRouter([
           { path: "propostas-pro-max/:code", element: withSuspense(<PropostasProMax />) },
           { path: "propostas-cadenciado", element: withSuspense(<PropostasCadenciado />) },
           { path: "comissoes", element: withSuspense(<Comissoes />) },
-          { path: "registrar-venda", element: withSuspense(<Carteira key="registro" registrar />) },
+          { path: "registrar-venda", element: withSuspense(<RegistrarVenda />) },
     { path: "carteira", element: withSuspense(<Carteira />) },
           { path: "seguros", element: withSuspense(<Seguros />) },
           { path: "fluxo-de-caixa", element: withSuspense(<FluxoDeCaixa />) },

@@ -18,7 +18,8 @@ export const roteiro = [
   "Você sentiu que suas dúvidas foram respondidas com clareza?",
   "Em algum momento você se sentiu pressionado a realizar a contratação?",
   "Você sentiu segurança nas informações que foram apresentadas para você?",
-  "Existe alguma informação sobre o seu consórcio que ainda não esteja clara ou alguma coisa que tenha sido combinada com você e que gostaria de confirmar conosco?"
+  "Existe alguma informação sobre o seu consórcio que ainda não esteja clara ou alguma coisa que tenha sido combinada com você e que gostaria de confirmar conosco?",
+  "Você poderia avaliar a Consulmax no Google? Se aceitar, posso enviar o link pelo WhatsApp."
 ] as const
 export const abertura="Olá! Sou o MAX, assistente virtual da Consulmax. Quero saber como foi sua experiência com a contratação do consórcio. Podemos conversar por alguns minutos?"
 export const retorno="Sou uma IA e ainda estou aprendendo. Vou encaminhar sua dúvida ao especialista da Consulmax para que ele entre em contato com você e esclareça esse ponto."
@@ -30,7 +31,7 @@ export function registrar(etapa:number,texto:string):Registro{
  if(parar)return {etapa,texto,tipo:"parar"}
  const pergunta=/\?|(?:^|[.!;,]\s*)(?:(?:e|mas|entao|uai)\s+)*(?:como|qual|quais|quando|onde|quanto[s]?|quem|por que|pra que|para que|sera que|posso|voces? (?:pode|sabe|consegue)|me (?:explica|diz)|pode me|gostaria de saber|quero saber|tenho (?:uma )?duvida|o que (?:e|significa|acontece))\b/.test(t)
  if(!pergunta)return {etapa,texto,tipo:"resposta"}
- const respondeu=etapa===roteiro.length-1||/^(?:sim|nao|pode falar|ok|claro|\d+)[.!;,]\s*\S/.test(t)||/^[^?]+[.!]\s+[^?]+\?/.test(t)
+ const respondeu=etapa===roteiro.length-2||/^(?:sim|nao|pode falar|ok|claro|\d+)[.!;,]\s*\S/.test(t)||/^[^?]+[.!]\s+[^?]+\?/.test(t)
  return {etapa,texto,tipo:respondeu?"ambos":"duvida"}
 }
 export function proxima(r:Registro){
@@ -40,4 +41,10 @@ export function proxima(r:Registro){
 export function falas(r:Registro){
  const index=proxima(r)
  return [...(r.tipo==="ambos"||r.tipo==="duvida"?[retorno]:[]),...(index===roteiro.length?[fim]:index===r.etapa?[]:[index<0?abertura:roteiro[index]])]
+}
+
+export function autorizouGoogle(r?:Registro){
+ if(!r||r.tipo!=="resposta"||r.etapa!==roteiro.length-1)return false
+ const t=r.texto.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim().replace(/[.!]+$/,"").replace(/[, ]+/g," ")
+ return /^(sim|aceito|autorizo|claro|com certeza|pode|pode sim|sim pode|pode mandar|pode enviar|sim pode mandar|sim pode enviar|claro que sim|manda sim|quero sim|sim aceito)( o link)?( por favor)?$/.test(t)
 }

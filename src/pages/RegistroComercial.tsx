@@ -59,11 +59,9 @@ export function validate(d: any, lead: string) {
     if (seen.has(key)) throw Error("Número de proposta repetido.");
     seen.add(key);
   }
-  if (d.objetivo && !d.detalhe?.trim()) throw Error("Preencha o detalhamento do objetivo do cliente.");
   if (
     ![
       d.objetivo,
-      d.detalhe,
       d.necessidade,
       d.compromisso,
       d.urgencia,
@@ -365,7 +363,6 @@ export function Commercial({ lead, d, set, admins }: any) {
             "Expansão empresarial",
             "Outro",
           ])}
-          {field(d, set, "detalhe", "Detalhamento do objetivo *")}
           {field(d, set, "necessidade", "Prazo para utilização", [
             "Sem prazo definido",
             "Até 6 meses",
@@ -414,7 +411,7 @@ export function Summary({ v }: { v: any }) {
         {d.objetivo} · {d.urgencia}
       </b>
       <p>
-        {d.detalhe} · {d.necessidade} · Compromisso {d.compromisso}{" "}
+        {d.detalhe && <>{d.detalhe} · </>}{d.necessidade} · Compromisso {d.compromisso}{" "}
         {d.descricaoCompromisso}
       </p>
       <p>

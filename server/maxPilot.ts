@@ -8,6 +8,7 @@ import {
   registrar,
   proxima,
   falas,
+  fim,
   autorizouGoogle,
 } from "../src/components/clientes/roteiroMax.js";
 
@@ -20,13 +21,23 @@ const google = "avaliacao_google_pos_venda";
 const numberId = process.env.META_WHATSAPP_PHONE_NUMBER_ID;
 const token = process.env.META_WHATSAPP_TOKEN;
 const graph = "https://graph.facebook.com/v25.0/";
+const indicationPrompt =
+  "Antes de encerrarmos, queria te pedir uma última gentileza. 😊\n\nVocê conhece alguém que também gostaria de conquistar um imóvel, trocar de veículo ou investir por meio do consórcio?\n\nFicaremos felizes em ajudar essa pessoa também!\n\nFaz o seguinte: entra agora na sua agenda e seleciona o contato dessas pessoas e me manda aqui que eu já vou direcionar para um de nossos especialistas.";
+const indicationAskContact =
+  "Pode compartilhar os contatos diretamente por aqui. Assim que eu receber, vou direcionar para um de nossos especialistas.";
+const indicationNo =
+  "Sem problema. Obrigado pelo seu tempo e pela confiança na Consulmax! Foi um prazer conversar com você. Até mais!";
+const indicationScript = (specialist: string) =>
+  `Opa, tudo bem? Eu realizei um planejamento com consórcio e gostei muito do projeto que montaram para mim. Pensei que você também poderia se interessar por algo, então passei seu contato. O ${specialist} vai entrar em contato com você. Pode ficar tranquilo, fui eu mesmo que passei seu contato, tá bom?\n\nAbraço`;
 function allowed(value: string) {
   let d = String(value || "").replace(/\D/g, "");
   if (d.length === 10 || d.length === 11) d = "55" + d;
   if (d.length === 12 && d.startsWith("55"))
     d = d.slice(0, 4) + "9" + d.slice(4);
-  return createHash("sha256").update(d).digest("hex") === pin ? d : "";
+  return /^55\d{10,11}$/.test(d) ? d : "";
 }
+const hashPhone = (phone: string) =>
+  createHash("sha256").update(phone).digest("hex");
 const clean = (v: string) =>
   v
     .normalize("NFD")
@@ -115,7 +126,7 @@ async function outbound(
                 {
                   type: "text",
                   parameter_name: "nome_cliente",
-                  text: "Wesley",
+                  text: session.cliente_nome || "cliente",
                 },
               ],
             },
@@ -170,6 +181,112 @@ async function change(db: any, s: any, patch: any) {
   if (r.error) throw r.error;
   return r.data;
 }
+function indicationContactParts(parts: any[]) {
+  return parts
+    .flatMap((part: any) => (Array.isArray(part.contacts) ? part.contacts : []))
+    .flatMap((contact: any) => {
+      const p = allowed(contact?.phones?.[0]?.phone || contact?.phone || "");
+      const name = String(
+        contact?.name?.formatted_name || contact?.name?.first_name || "Contato",
+      ).trim();
+      return p
+        ? [{ name, phone: p, phone_hash: hashPhone(p), raw: contact }]
+        : [];
+    });
+}
+async function registerIndications(db: any, s: any, parts: any[]) {
+  const contacts = indicationContactParts(parts);
+  const seller = await db
+    .from("users")
+    .select("nome")
+    .eq("auth_user_id", s.vendedor_id || s.operador)
+    .maybeSingle();
+  const specialist =
+    String(seller.data?.nome || "um especialista")
+      .trim()
+      .split(/\s+/)[0] || "um especialista";
+  const result: any[] = [];
+  for (const contact of contacts.slice(0, 10)) {
+    const duplicate = await db
+      .from("max_customer_success_indications")
+      .select("id")
+      .eq("session_id", s.id)
+      .eq("telefone_hash", contact.phone_hash)
+      .maybeSingle();
+    if (duplicate.data?.id) continue;
+    let lead = await db
+      .from("leads")
+      .select("id,nome,telefone")
+      .or(
+        `telefone_unique_key.eq.${contact.phone},telefone.eq.${contact.phone}`,
+      )
+      .limit(1)
+      .maybeSingle();
+    if (!lead.data?.id) {
+      lead = await db
+        .from("leads")
+        .insert({
+          nome: contact.name,
+          telefone: contact.phone,
+          origem: "Indicação - Sucesso do Cliente",
+          descricao: `Indicado por ${s.cliente_nome || "cliente"} durante o atendimento do Sucesso do Cliente.`,
+          owner_id: s.vendedor_id || s.operador,
+        })
+        .select("id,nome,telefone")
+        .single();
+    }
+    if (lead.error || !lead.data?.id) continue;
+    const activeOpportunity = await db
+      .from("opportunities")
+      .select("id")
+      .eq("lead_id", lead.data.id)
+      .not("estagio", "in", "(Fechado (Ganho),Fechado (Perdido))")
+      .limit(1)
+      .maybeSingle();
+    let opportunityId = activeOpportunity.data?.id || null;
+    if (!opportunityId) {
+      const opportunity = await db
+        .from("opportunities")
+        .insert({
+          lead_id: lead.data.id,
+          vendedor_id: s.vendedor_id || s.operador,
+          owner_id: s.vendedor_id || s.operador,
+          stage: "novo",
+          estagio: "Novo",
+          score: 1,
+          valor_credito: 0,
+          observacao: `Indicação recebida pelo MAX. Indicado por ${s.cliente_nome || "cliente"}.`,
+        })
+        .select("id")
+        .single();
+      opportunityId = opportunity.data?.id || null;
+    }
+    const saved = await db
+      .from("max_customer_success_indications")
+      .insert({
+        session_id: s.id,
+        indicated_by_lead_id: s.lead_id,
+        nome: contact.name,
+        telefone: contact.phone,
+        telefone_hash: contact.phone_hash,
+        lead_id: lead.data.id,
+        opportunity_id: opportunityId,
+        vendedor_id: s.vendedor_id || s.operador,
+        observacao: `Contato compartilhado durante o Sucesso do Cliente por ${s.cliente_nome || "cliente"}.`,
+        raw_payload: contact.raw,
+      })
+      .select("id")
+      .single();
+    if (!saved.error)
+      result.push({
+        ...contact,
+        lead_id: lead.data.id,
+        opportunity_id: opportunityId,
+        script: indicationScript(specialist),
+      });
+  }
+  return result;
+}
 async function getScope(db: any, id: string) {
   const { data: v } = await db
     .from("vendas")
@@ -179,26 +296,19 @@ async function getScope(db: any, id: string) {
     .is("cancelada_em", null)
     .maybeSingle();
   const r = v?.registro_comercial;
-  if (
-    r?.lote !== lot ||
-    !r.simulacoes?.some(
+  const pilot =
+    r?.lote === lot &&
+    r?.simulacoes?.some(
       (x: any) => x.id === r.referencia && Number(x.code) === 949,
-    )
-  )
-    return null;
+    );
   const { data: l } = await db
     .from("leads")
     .select("nome,telefone")
     .eq("id", v.lead_id)
     .maybeSingle();
   const phone = allowed(v.telefone);
-  if (
-    !phone ||
-    allowed(l?.telefone) !== phone ||
-    clean(l?.nome || "") !== "wesley alves pereira"
-  )
-    return null;
-  return { phone, lead: v.lead_id };
+  if (!phone || allowed(l?.telefone) !== phone) return null;
+  return { phone, lead: v.lead_id, pilot };
 }
 function tentativa(s: any, id: string, tipo: string) {
   const em = new Date().toISOString();
@@ -221,7 +331,8 @@ export async function manage(db: any, uid: string, body: any) {
     throw Error("Acesso administrativo necessário.");
   const { action, venda_id } = body;
   const scope = await getScope(db, venda_id);
-  if (!scope) throw Error("Venda ou telefone fora do piloto 949.");
+  if (!scope?.pilot || uid !== owner)
+    throw Error("Venda ou telefone fora do piloto 949.");
   const { phone } = scope;
   const now = new Date().toISOString();
   const last = await db
@@ -433,10 +544,11 @@ export async function inboundPilot(
     .from(table)
     .select("*")
     .eq("ativo", true)
+    .eq("telefone_hash", hashPhone(phone))
     .gt("expira_em", now)
     .maybeSingle();
   if (error) throw error;
-  if (!s || s.operador !== owner) return false;
+  if (!s || (!s.automacao && s.operador !== owner)) return false;
   if (s.recebidos.includes(message.id)) return true;
   if (blocked) {
     await change(db, s, { ativo: false, fase: "Interrompido" });
@@ -450,8 +562,11 @@ export async function inboundPilot(
   )
     return false;
   const audio = message.type === "audio" || message.type === "voice";
+  const contactMessage =
+    message.type === "contacts" || message.type === "contact";
   if (
     !audio &&
+    !contactMessage &&
     (!["text", "button", "interactive"].includes(message.type) || !body.trim())
   )
     return false;
@@ -477,6 +592,7 @@ export async function inboundPilot(
         time: new Date(time).toISOString(),
         audio,
         path: audio ? media?.storage_path : null,
+        contacts: message?.contacts || null,
         body: text.slice(0, 1400),
       },
     },
@@ -563,7 +679,10 @@ async function drain(db: any, id: string) {
     failed = true;
   }
   const t = clean(text);
-  if (!(await getScope(db, s.venda_id)) || !(await permitted(db, phone))) {
+  if (
+    (!s.automacao && !(await getScope(db, s.venda_id))?.pilot) ||
+    !(await permitted(db, phone))
+  ) {
     await change(db, s, { ativo: false, fase: "Bloqueado" });
     return false;
   }
@@ -586,10 +705,65 @@ async function drain(db: any, id: string) {
     terminal = "",
     records = s.registros,
     invite = false;
+  let indicacaoEtapa = s.indicacao_etapa || null;
+  let indicationResult: any[] = [];
+  let askIndication = false;
+  const sharedContacts = indicationContactParts(parts);
+  const yes =
+    /^(sim|sim quero|pode|pode sim|claro|tenho|tenho sim|vou enviar|vou mandar|ok|vamos|pode falar)$/.test(
+      t,
+    );
+  const no =
+    /^(nao|não|agora nao|agora não|nao tenho|não tenho|nenhum|nenhuma|sem indicação)$/.test(
+      t,
+    );
   if (failed) {
     replies = [
       "Não consegui registrar a resposta completa. Pode reenviar em uma mensagem de texto ou em um áudio mais curto?",
     ];
+  } else if (indicacaoEtapa === "perguntar") {
+    if (sharedContacts.length) {
+      indicationResult = await registerIndications(db, s, parts);
+      indicacaoEtapa = null;
+      terminal = "Concluído";
+      replies = indicationResult.length
+        ? [
+            "Perfeito! Registrei os contatos e vou direcionar cada indicação para um de nossos especialistas. Vou te mandar abaixo uma mensagem para você copiar e enviar para eles, tá bom? Assim, quando nossos especialistas entrarem em contato, eles já estarão esperando. 😊",
+            indicationResult[0].script,
+          ]
+        : [indicationAskContact];
+      if (!indicationResult.length) {
+        terminal = "";
+        indicacaoEtapa = "aguardando_contato";
+      }
+    } else if (yes) {
+      indicacaoEtapa = "aguardando_contato";
+      replies = [indicationAskContact];
+    } else if (no) {
+      indicacaoEtapa = null;
+      terminal = "Concluído";
+      replies = [indicationNo];
+    } else {
+      replies = [indicationPrompt];
+    }
+  } else if (indicacaoEtapa === "aguardando_contato") {
+    if (sharedContacts.length) {
+      indicationResult = await registerIndications(db, s, parts);
+      if (indicationResult.length) {
+        indicacaoEtapa = null;
+        terminal = "Concluído";
+        replies = [
+          "Perfeito! Registrei os contatos e vou direcionar cada indicação para um de nossos especialistas. Vou te mandar abaixo uma mensagem para você copiar e enviar para eles, tá bom? Assim, quando nossos especialistas entrarem em contato, eles já estarão esperando. 😊",
+          indicationResult[0].script,
+        ];
+      } else replies = [indicationAskContact];
+    } else if (no) {
+      indicacaoEtapa = null;
+      terminal = "Concluído";
+      replies = [indicationNo];
+    } else {
+      replies = [indicationAskContact];
+    }
   } else if (cancel || later || specialist) {
     if (specialist)
       records = [
@@ -659,8 +833,10 @@ async function drain(db: any, id: string) {
       replies = falas(r);
       etapa = proxima(r);
       invite = autorizouGoogle(r);
-      if (etapa === roteiro.length)
-        terminal = r.tipo === "parar" ? "Interrompido" : "Concluído";
+      if (etapa === roteiro.length) {
+        terminal = r.tipo === "parar" ? "Interrompido" : "";
+        if (!terminal) askIndication = true;
+      }
     }
     records = [
       ...records,
@@ -671,6 +847,18 @@ async function drain(db: any, id: string) {
         pergunta: s.etapa < 0 ? abertura : roteiro[s.etapa],
       },
     ];
+    if (askIndication) {
+      const finalFields = preencher({ ...s, etapa, registros: records });
+      const score = Number(finalFields.nota_vendedor);
+      const critical = finalFields.promessa_contemplacao === true;
+      if (score >= 7 && score <= 10 && !critical) {
+        indicacaoEtapa = "perguntar";
+        replies = [fim, indicationPrompt];
+      } else {
+        terminal = "Concluído";
+        replies = [fim];
+      }
+    }
   }
   if (records.length > s.registros.length) {
     const last = records.at(-1);
@@ -685,6 +873,13 @@ async function drain(db: any, id: string) {
     recebidos: [...s.recebidos, ...parts.map((p: any) => p.id)],
     registros: records,
     campos: preencher({ ...s, etapa, registros: records }),
+    indicacao_etapa: indicacaoEtapa,
+    ...(accept && !s.autorizacao_em
+      ? {
+          autorizacao_em: new Date().toISOString(),
+          autorizacao_tipo: "aceite_do_modelo",
+        }
+      : {}),
     ...(terminal && records.length > 1
       ? { auditoria: "Pendente", revisar_em: new Date().toISOString() }
       : {}),
@@ -841,6 +1036,7 @@ export async function maintain(db: any) {
   }
   if (
     s.etapa < 0 ||
+    s.indicacao_etapa ||
     !s.ultima_em ||
     s.reabertura_em ||
     s.fase !== "Em entrevista"
@@ -914,5 +1110,97 @@ export async function maintain(db: any) {
       .from(table)
       .update({ aviso: "Envio do lembrete não confirmado." })
       .eq("id", s.id);
+  }
+}
+
+export async function maintainAutomated(db: any) {
+  const now = new Date();
+  const { data: sessions, error } = await db
+    .from(table)
+    .select("*")
+    .eq("automacao", true)
+    .eq("ativo", true)
+    .limit(100);
+  if (error) throw error;
+  for (const session of sessions || []) {
+    if (new Date(session.expira_em) <= now) {
+      await change(db, session, { ativo: false, fase: "Expirado" });
+      continue;
+    }
+    if (
+      session.indicacao_etapa ||
+      session.fase !== "Em entrevista" ||
+      !session.ultima_em ||
+      !session.conversa
+    )
+      continue;
+    const elapsed = now.getTime() - Date.parse(session.ultima_em);
+    const scope = await getScope(db, session.venda_id);
+    if (!scope || !(await permitted(db, session.telefone))) continue;
+    if (elapsed >= 46 * 3600000 && !session.reabertura_em) {
+      const approved = await definition(opening);
+      if (!approved) continue;
+      const locked = await change(db, session, {
+        reabertura_em: now.toISOString(),
+        expira_em: new Date(now.getTime() + 24 * 3600000).toISOString(),
+        fase: "Enviando modelo",
+      });
+      if (!locked) continue;
+      try {
+        const body =
+          approved.components
+            ?.find((part: any) => part.type === "BODY")
+            ?.text?.replace(
+              "{{nome_cliente}}",
+              session.cliente_nome || "cliente",
+            ) || abertura;
+        const mid = await outbound(
+          db,
+          locked,
+          session.telefone,
+          session.conversa,
+          body,
+          opening,
+        );
+        await change(db, locked, {
+          abertura_id: mid,
+          fase: "Aguardando aceite",
+          contatos: [
+            ...(locked.contatos || []),
+            { id: mid, em: now.toISOString(), tipo: "Retomada" },
+          ],
+          ultima_em: now.toISOString(),
+        });
+      } catch (error: any) {
+        await db
+          .from(table)
+          .update({
+            ativo: false,
+            fase: "Falha na retomada",
+            aviso: error?.message || "Falha na retomada.",
+          })
+          .eq("id", session.id);
+      }
+    } else if (elapsed >= 23 * 3600000 && !session.lembrado_em) {
+      const locked = await change(db, session, {
+        lembrado_em: now.toISOString(),
+        retorno_em: retorno(session.ultima_em),
+      });
+      if (!locked) continue;
+      try {
+        await outbound(
+          db,
+          locked,
+          session.telefone,
+          session.conversa,
+          `Oi, ${String(session.cliente_nome || "tudo bem").split(/\s+/)[0]}! Para continuar de onde paramos, responda à pergunta pendente.\n\n${roteiro[session.etapa]}\n\nPara interromper, escreva Encerrar teste.`,
+        );
+      } catch (error: any) {
+        await db
+          .from(table)
+          .update({ aviso: error?.message || "Lembrete não confirmado." })
+          .eq("id", session.id);
+      }
+    }
   }
 }

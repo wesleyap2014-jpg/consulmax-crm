@@ -20,6 +20,9 @@
     "api/whatsapp/campaign-run.ts": {
       "maxDuration": 300
     },
+    "api/clientes/customer-success-cron.ts": {
+      "maxDuration": 300
+    },
     "api/whatsapp/campaign-cron.ts": {
       "maxDuration": 300
     },
@@ -59,6 +62,10 @@
     {
       "path": "/api/whatsapp/campaign-cron",
       "schedule": "*/2 * * * *"
+    },
+    {
+      "path": "/api/clientes/customer-success-cron",
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/weekly-performance-feedback",

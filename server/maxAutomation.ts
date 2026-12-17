@@ -67,6 +67,47 @@ function parsePayload(raw: string | null | undefined) {
   }
 }
 
+function serializePayload(value: any) {
+  return `CMX_JSON:${JSON.stringify(value)}`;
+}
+
+async function registerAttempt(
+  db: any,
+  clientId: string,
+  vendaIds: string[],
+  timestamp: string,
+) {
+  const current = await db
+    .from("clientes")
+    .select("observacoes")
+    .eq("id", clientId)
+    .maybeSingle();
+  if (current.error) throw current.error;
+  const payload = parsePayload(current.data?.observacoes);
+  const map = payload.customer_success_by_venda || {};
+  const record = {
+    status: "em_validacao",
+    tentativas: 1,
+    contato_em: timestamp,
+    responsavel_nome: "MAX",
+    updated_at: timestamp,
+  };
+  for (const vendaId of vendaIds) {
+    const previous = map[vendaId] || {};
+    map[vendaId] = {
+      ...previous,
+      ...record,
+      tentativas: Math.max(Number(previous.tentativas || 0), 1),
+    };
+  }
+  payload.customer_success_by_venda = map;
+  const updated = await db
+    .from("clientes")
+    .update({ observacoes: serializePayload(payload) })
+    .eq("id", clientId);
+  if (updated.error) throw updated.error;
+}
+
 async function conversation(db: any, contactId: string, leadId: string) {
   const existing = await db
     .from("whatsapp_conversations")
@@ -305,18 +346,27 @@ export async function runCustomerSuccessAutomation(db: any) {
         numberId,
         text,
       );
+      const sentAt = new Date().toISOString();
       await db
         .from(table)
         .update({
           fase: "Aguardando aceite",
           abertura_id: messageId,
           conversa: convId,
-          ultima_em: new Date().toISOString(),
+          ultima_em: sentAt,
           contatos: [
-            { id: messageId, em: new Date().toISOString(), tipo: "Abertura" },
+            { id: messageId, em: sentAt, tipo: "Abertura", etapa: -1 },
           ],
+          campos: {
+            status: "em_validacao",
+            tentativas: 1,
+            contato_em: sentAt,
+            responsavel_nome: "MAX",
+            updated_at: sentAt,
+          },
         })
         .eq("id", inserted.data.id);
+      await registerAttempt(db, group.client.id, group.venda_ids, sentAt);
       created += 1;
     } catch (sendError: any) {
       await db

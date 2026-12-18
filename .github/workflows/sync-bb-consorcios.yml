@@ -3,6 +3,11 @@ name: Sincronização BB Consórcios
 on:
   workflow_dispatch:
     inputs:
+      automatic:
+        description: Disparo automático autorizado pela Vercel
+        required: false
+        type: boolean
+        default: false
       mode:
         description: Tipo de sincronização
         required: true
@@ -30,8 +35,9 @@ on:
         default: ""
         type: string
   schedule:
-    # GitHub usa UTC. 11:30 UTC equivale a 07:30 em Rondônia (UTC-4).
-    - cron: "30 11 * * *"
+    # Disparo principal na Vercel às 07:30 RO; fallback GitHub às 09:30 RO.
+    # O worker dispensa duplicidade após sucesso, com no máximo duas tentativas automáticas/dia.
+    - cron: "30 13 * * *"
 
 permissions:
   contents: read
@@ -87,7 +93,7 @@ jobs:
         if: steps.config.outputs.ready == 'true'
         working-directory: workers/bb-groups-worker
         env:
-          SYNC_TRIGGER: ${{ github.event_name == 'schedule' && 'cron' || (inputs.job_id != '' && 'queue' || 'dispatch') }}
+          SYNC_TRIGGER: ${{ (github.event_name == 'schedule' || inputs.automatic == true) && 'cron' || (inputs.job_id != '' && 'queue' || 'dispatch') }}
           SYNC_MODE: ${{ inputs.mode || 'full' }}
           SYNC_SEGMENT: ${{ inputs.segment || '' }}
           SYNC_JOB_ID: ${{ inputs.job_id || '' }}

@@ -111,6 +111,17 @@ async function claimQueuedJob() {
   return data || null;
 }
 
+function localDayStart(now = new Date()) {
+  const local = new Date(now.getTime() - 4 * 60 * 60 * 1000);
+  return local.toISOString().slice(0,10) + "T04:00:00.000Z";
+}
+async function automaticAlreadyCovered() {
+  const {data,error}=await supabase.from("robot_sync_jobs")
+    .select("status").eq("administradora","bb").eq("source","cron").eq("mode","full")
+    .gte("requested_at",localDayStart()).order("requested_at",{ascending:false}).limit(2);
+  if(error)throw error;
+  return (data||[]).some(r=>r.status==="success") || (data||[]).length>=2;
+}
 async function createTriggeredJob() {
   const active = await findActiveJob();
   if (active) {
@@ -128,8 +139,12 @@ async function createTriggeredJob() {
     throw new Error(`Segmento inválido para workflow_dispatch: ${segment || "não informado"}.`);
   }
 
-  const startedAt = new Date().toISOString();
   const source = SYNC_TRIGGER === "cron" ? "cron" : "github";
+  if(source==="cron"&&mode==="full"&&await automaticAlreadyCovered()){
+    log("sincronização automática dispensada: sucesso ou duas tentativas já registradas no dia local");
+    return null;
+  }
+  const startedAt = new Date().toISOString();
   const { data, error } = await supabase
     .from("robot_sync_jobs")
     .insert({

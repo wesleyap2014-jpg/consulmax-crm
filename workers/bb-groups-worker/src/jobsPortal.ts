@@ -78,7 +78,7 @@ export type JobsRow = ReturnType<typeof parseJobsRows>[number];
 
 // BBC+ may render controls as uppercase buttons, links, or text inside a clickable wrapper.
 export async function findJobsControl(page: Page, label: string, timeout = 60000) {
-  const escaped = label.replace(/[.*+?^$(){}|[\]\\]/g, "\\export async function readJobsExport(page: Page) {").trim().replace(/\s+/g, "\\s+");
+  const escaped = label.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&").trim().replace(/\s+/g, "\\s+");
   const name = new RegExp("^\\s*" + escaped + "\\s*$", "i");
   const candidates = [
     page.getByRole("button", { name }),
@@ -109,37 +109,137 @@ async function clickJobsControl(page: Page, label: string) {
   console.log("[bb-jobs] Controle acionado: " + label);
 }
 
+export const JOBS_STAGES = [
+  "abrir_portal","localizar_login","enviar_login","aguardar_autenticacao",
+  "abrir_tabela","selecionar_todos","atualizar_tabela","aguardar_registros","baixar_excel","validar_excel"
+] as const;
+type JobsStage = typeof JOBS_STAGES[number];
+export function jobsFailureReason(error:unknown):string {
+  const msg=String((error as Error)?.message||error);
+  if(/credenciais recusadas/i.test(msg))return "credenciais recusadas";
+  if(/acesso recusado|HTTP (401|403|429)/i.test(msg))return "acesso recusado ou limitado pelo portal";
+  if(/HTTP 5\d\d/i.test(msg))return "portal retornou erro de servidor";
+  if(/destino inesperado|rota inesperada/i.test(msg))return "destino inesperado";
+  if(/timeout|timed out|tempo limite/i.test(msg))return "tempo limite de carregamento excedido";
+  if(/Exportação BBC\+|Excel BBC\+|registro|segmento|linha BBC\+|valor inválido/i.test(msg))return "exportação não passou na validação";
+  if(/net::ERR|ECONN|ENOTFOUND/i.test(msg))return "falha de rede";
+  return "controle ou resposta do portal não confirmado";
+}
+export async function jobsStage<T>(stage:JobsStage,fn:()=>Promise<T>):Promise<T>{
+  const start=Date.now();
+  console.log("[bb-jobs] etapa="+stage+" status=iniciada");
+  try{
+    const result=await fn();
+    console.log("[bb-jobs] etapa="+stage+" status=ok ms="+(Date.now()-start));
+    return result;
+  }catch(error){
+    const reason=jobsFailureReason(error);
+    console.log("[bb-jobs] etapa="+stage+" status=falha causa="+reason+" ms="+(Date.now()-start));
+    throw new Error("BBC_STAGE:"+stage+": "+reason);
+  }
+}
+function assertJobsOrigin(page:Page,host:string){
+  const u=new URL(page.url());
+  if(u.hostname!==host||u.protocol!=="https:")throw Error("Destino inesperado no portal Jobs.");
+}
+function isSalesPage(u:URL,host:string){
+  return u.protocol==="https:"&&u.hostname===host&&u.pathname.replace(/\/$/,"")==="/cartas"&&u.searchParams.get("adm")==="BBC";
+}
+const LOGIN_ERROR=/^(?:cpf ou senha inv[aá]lid[oa]s?|usu[aá]rio ou senha inv[aá]lid[oa]s?|credenciais inv[aá]lidas|senha incorreta|dados inv[aá]lidos|login inv[aá]lido)[.!]?$/i;
+async function checkLoginError(page:Page){
+  if(await page.getByText(LOGIN_ERROR).first().isVisible().catch(()=>false))throw Error("Credenciais recusadas.");
+  if(await page.getByText(/^\s*(?:acesso negado|access denied|forbidden|too many requests)\s*[.!]?\s*$/i).first().isVisible().catch(()=>false))throw Error("Acesso recusado.");
+}
+async function waitForJobsLogin(page:Page,host:string,timeout=120000){
+  const until=Date.now()+timeout;
+  const menu=page.getByText(/^\s*Tabela de Vendas\s*$/i).first();
+  while(Date.now()<until){
+    assertJobsOrigin(page,host);
+    await checkLoginError(page);
+    if(isSalesPage(new URL(page.url()),host)||await menu.isVisible().catch(()=>false))return;
+    await page.waitForTimeout(500);
+  }
+  throw Error("Tempo limite aguardando confirmação da autenticação.");
+}
+async function waitForLoginFields(page:Page,host:string){
+  const until=Date.now()+90000;
+  while(Date.now()<until){
+    assertJobsOrigin(page,host);
+    await checkLoginError(page);
+    const cpf=page.getByPlaceholder(/^\s*CPF\s*$/i).or(page.getByLabel(/^\s*CPF\s*$/i));
+    const senha=page.getByPlaceholder(/^\s*Senha\s*$/i).or(page.getByLabel(/^\s*Senha\s*$/i));
+    // Only fill a uniquely identified visible field; never guess another input.
+    const visible=async(loc:typeof cpf)=>{
+      const found=[];
+      for(const el of await loc.all())if(await el.isVisible().catch(()=>false)&&await el.isEditable().catch(()=>false))found.push(el);
+      return found.length===1?found[0]:null;
+    };
+    const c=await visible(cpf),s=await visible(senha);
+    if(c&&s)return {cpf:c,senha:s};
+    await page.waitForTimeout(500);
+  }
+  throw Error("Tempo limite aguardando campos de login.");
+}
 export async function readJobsExport(page: Page) {
   const url = new URL(required("BB_ROBOT_PORTAL_URL"));
   if (url.protocol !== "https:" || url.hostname !== "jobs.consorcios.app")
     throw new Error("BB_ROBOT_PORTAL_URL deve apontar para o portal Jobs autorizado.");
-  await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 90000 });
-  if (new URL(page.url()).hostname !== url.hostname || new URL(page.url()).protocol !== "https:") throw new Error("Destino inesperado ao abrir login Jobs.");
-  await page.getByPlaceholder("CPF", { exact: true }).waitFor({ state: "visible", timeout: 60000 });
-  await page.getByPlaceholder("CPF", { exact: true }).fill(required("BB_ROBOT_USERNAME"));
-  await page.getByPlaceholder("Senha", { exact: true }).fill(required("BB_ROBOT_PASSWORD"));
-  await page.getByRole("button", { name: /^entrar/i }).click();
-  const menu = page.getByText("Tabela de Vendas", { exact: true }).first();
-  await menu.waitFor({ state: "visible", timeout: 60000 });
-  if (new URL(page.url()).hostname !== url.hostname) throw new Error("Destino inesperado após login Jobs.");
-  await menu.click();
-  await page.waitForURL(u => u.hostname === url.hostname && u.pathname.replace(/\/$/, "") === "/cartas" && u.searchParams.get("adm") === "BBC", { timeout: 60000 });
+  const username=required("BB_ROBOT_USERNAME"),password=required("BB_ROBOT_PASSWORD");
+  page.on("response",response=>{
+    try{
+      const u=new URL(response.url());
+      const status=response.status();
+      if(u.hostname===url.hostname&&status>=400&&response.request().isNavigationRequest()&&response.request().frame()===page.mainFrame())
+        console.log("[bb-jobs] resposta HTTP de navegação: "+status);
+    }catch{}
+  });
+  await jobsStage("abrir_portal",async()=>{
+    const response=await page.goto(url.href,{waitUntil:"domcontentloaded",timeout:90000});
+    assertJobsOrigin(page,url.hostname);
+    if(response&&response.status()>=400)throw Error("HTTP "+response.status());
+  });
+  const fields=await jobsStage("localizar_login",()=>waitForLoginFields(page,url.hostname));
+  await jobsStage("enviar_login",async()=>{
+    assertJobsOrigin(page,url.hostname);
+    await fields.cpf.fill(username);
+    await fields.senha.fill(password);
+    await page.getByRole("button",{name:/^entrar/i}).click({timeout:30000});
+  });
+  await jobsStage("aguardar_autenticacao",()=>waitForJobsLogin(page,url.hostname));
+  await jobsStage("abrir_tabela",async()=>{
+    if(!isSalesPage(new URL(page.url()),url.hostname)){
+      await clickJobsControl(page,"Tabela de Vendas");
+      await page.waitForURL(u=>isSalesPage(u,url.hostname),{timeout:90000,waitUntil:"domcontentloaded"});
+    }
+    assertJobsOrigin(page,url.hostname);
+    if(!isSalesPage(new URL(page.url()),url.hostname))throw Error("Rota inesperada.");
+  });
   console.log("[bb-jobs] Login concluído e tabela BBC+ aberta.");
-  await clickJobsControl(page, "Todos");
-  await clickJobsControl(page, "Atualizar Dados");
-  await page.waitForLoadState("networkidle", { timeout: 90000 });
-  await findJobsControl(page, "Atualizar Dados", 90000);
-  console.log("[bb-jobs] Atualização da tabela finalizada.");
-  const count = page.getByText(/^\s*[\d.]+\s+registros\s*$/i).first();
-  await count.waitFor({ state: "visible", timeout: 60000 });
-  const expectedCount = Number((await count.innerText()).replace(/\D/g, ""));
-  if (!Number.isSafeInteger(expectedCount) || expectedCount <= 0) throw new Error("Contagem de registros BBC+ inválida.");
-  const exportButton = await findJobsControl(page, "Excel");
-  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 90000 }), exportButton.click()]);
-  if (!download.suggestedFilename().toLowerCase().endsWith(".xlsx")) throw new Error("Download BBC+ não é Excel.");
-  const file = await download.path();
-  const data = JSON.parse(execFileSync("python3", ["scripts/read-jobs-xlsx.py", file], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }));
-  const rows = parseJobsRows(data, expectedCount);
-  console.log("[bb-jobs] Excel validado: " + rows.length + " registros.");
-  return rows;
+  await jobsStage("selecionar_todos",()=>clickJobsControl(page,"Todos"));
+  await jobsStage("atualizar_tabela",async()=>{
+    await clickJobsControl(page,"Atualizar Dados");
+    await page.waitForLoadState("networkidle",{timeout:90000});
+    await findJobsControl(page,"Atualizar Dados",90000);
+  });
+  const expectedCount=await jobsStage("aguardar_registros",async()=>{
+    const count=page.getByText(/^\s*[\d.]+\s+registros\s*$/i).first();
+    await count.waitFor({state:"visible",timeout:60000});
+    const n=Number((await count.innerText()).replace(/\D/g,""));
+    if(!Number.isSafeInteger(n)||n<=0)throw Error("Contagem de registros BBC+ inválida.");
+    return n;
+  });
+  const file=await jobsStage("baixar_excel",async()=>{
+    const exportButton=await findJobsControl(page,"Excel");
+    const [download]=await Promise.all([page.waitForEvent("download",{timeout:90000}),exportButton.click()]);
+    if(!download.suggestedFilename().toLowerCase().endsWith(".xlsx"))throw Error("Excel BBC+ inválido.");
+    const downloaded=await download.path();
+    if(!downloaded)throw Error("Excel BBC+ inválido.");
+    return downloaded;
+  });
+  return jobsStage("validar_excel",async()=>{
+    const data=JSON.parse(execFileSync("python3",["scripts/read-jobs-xlsx.py",file],{encoding:"utf8",maxBuffer:8*1024*1024}));
+    const rows=parseJobsRows(data,expectedCount);
+    console.log("[bb-jobs] Excel validado: "+rows.length+" registros.");
+    return rows;
+  });
 }

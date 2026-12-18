@@ -15,3 +15,7 @@ assert.deepEqual(groupFailureCounts(progress),{segmentsSuccess:0,segmentsError:0
 const ok={segments:{auto_ipca:{status:"done"}}};assert.equal(groupFailureCounts(ok).failures,0);
 attempts=0;await assert.rejects(()=>retryJobsSnapshot(async()=>{attempts++;throw Error("Secret ausente: BB_ROBOT_USERNAME");},async()=>{}),isJobsSourceError);assert.equal(attempts,1);
 console.log("BB: recuperação da exportação, falha compartilhada e preservação dos segmentos aprovadas.");
+
+attempts=0;
+await assert.rejects(()=>retryJobsSnapshot(async()=>{attempts++;throw Error("BBC_STAGE:aguardar_autenticacao: credenciais recusadas");},async()=>{}),e=>isJobsSourceError(e)&&e.message.includes("etapa aguardar_autenticacao"));
+assert.equal(attempts,1);

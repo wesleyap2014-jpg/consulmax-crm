@@ -11,8 +11,10 @@ export async function retryJobsSnapshot<T>(
     catch (error) {
       const reason = String((error as Error)?.message || error);
       // Configuration is deterministic; do not retry invalid secret/URL settings.
-      if (attempt===3 || /Secret ausente|BB_ROBOT_PORTAL_URL deve apontar/i.test(reason)) {
-        const detail = /timeout|timed out/i.test(reason) ? "tempo limite de carregamento excedido"
+      if (attempt===3 || /Secret ausente|BB_ROBOT_PORTAL_URL deve apontar|credenciais recusadas|destino inesperado/i.test(reason)) {
+        const stage=reason.match(/^BBC_STAGE:([a-z_]+): (.+)$/);
+        const detail = stage ? "etapa "+stage[1]+": "+stage[2]
+          : /timeout|timed out/i.test(reason) ? "tempo limite de carregamento excedido"
           : /Secret ausente|BB_ROBOT_PORTAL_URL deve apontar/i.test(reason) ? "configuração do portal inválida"
           : /Exportação BBC\+|Excel BBC\+|BBC\+ inválid|Registro BBC\+ duplicado|Segmento BBC\+/i.test(reason) ? "exportação não passou na validação"
           : "não foi possível acessar ou validar a exportação";

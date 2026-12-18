@@ -3,8 +3,12 @@
   "buildCommand": "npm install && node scripts/apply-vercel-build-patches.mjs && npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/whatsapp/webhook.ts": {"maxDuration": 120},
-    "api/clientes/max-piloto.ts": {"maxDuration": 120},
+    "api/whatsapp/webhook.ts": {
+      "maxDuration": 120
+    },
+    "api/clientes/max-piloto.ts": {
+      "maxDuration": 120
+    },
     "api/robots/sync-groups.ts": {
       "maxDuration": 60
     },
@@ -43,10 +47,16 @@
     },
     "api/weekly-giro-email.ts": {
       "maxDuration": 300
+    },
+    "api/robots/bb-cron.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [
-    {"path":"/api/clientes/max-piloto","schedule":"*/5 * * * *"},
+    {
+      "path": "/api/clientes/max-piloto",
+      "schedule": "*/5 * * * *"
+    },
     {
       "path": "/api/agenda/birthday-whatsapp",
       "schedule": "30 8 * * *"
@@ -78,6 +88,10 @@
     {
       "path": "/api/weekly-giro-email",
       "schedule": "30 12 * * 1"
+    },
+    {
+      "path": "/api/robots/bb-cron",
+      "schedule": "30 11 * * *"
     }
   ],
   "rewrites": [
@@ -87,4 +101,3 @@
     }
   ]
 }
-

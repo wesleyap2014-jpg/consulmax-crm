@@ -70,3 +70,11 @@ await session.reset();
 assert.equal(closed,3);
 assert.deepEqual(session.stats,{logins:3,reuses:1,resets:2});
 console.log("BB: reutilização, recuperação de sessão e encerramento aprovados.");
+
+import {jobsFailureReason,jobsStage} from "../dist/jobsPortal.js";
+assert.equal(jobsFailureReason(Error("page.goto: Timeout 90000ms exceeded")),"tempo limite de carregamento excedido");
+assert.equal(jobsFailureReason(Error("HTTP 403")),"acesso recusado ou limitado pelo portal");
+assert.equal(jobsFailureReason(Error("Credenciais recusadas.")),"credenciais recusadas");
+assert.equal(await jobsStage("abrir_portal",async()=>123),123);
+await assert.rejects(()=>jobsStage("aguardar_autenticacao",async()=>{throw Error("Timeout secret value");}),e=>e.message==="BBC_STAGE:aguardar_autenticacao: tempo limite de carregamento excedido");
+assert.equal((await findJobsControl(fakePage([{role:"button",text:"Excel (XLSX)",id:"literal"}]),"Excel (XLSX)")).id,"literal");

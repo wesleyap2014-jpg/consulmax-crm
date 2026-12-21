@@ -1,3 +1,4 @@
+import { crmChatModel } from "../server/openaiCrmModel.js";
 // api/max-chat.ts
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 
@@ -147,7 +148,7 @@ ${contextSnippet || "(sem contexto enviado)"}
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "gpt-4.1-mini", // <<< modelo CORRETO
+          ...crmChatModel(),
           temperature: 0.7,
           messages: [
             { role: "system", content: systemPrompt },

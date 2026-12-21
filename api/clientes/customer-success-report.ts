@@ -1,3 +1,4 @@
+import { crmChatModel } from "../../server/openaiCrmModel.js";
 import {laboratorio} from "../../server/maxAudit.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
@@ -174,7 +175,7 @@ Formato obrigatório:
       method: "POST",
       headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        ...crmChatModel(),
         temperature: 0.2,
         response_format: { type: "json_object" },
         messages: [

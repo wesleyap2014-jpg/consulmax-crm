@@ -1,3 +1,4 @@
+import { crmChatModel } from "../../server/openaiCrmModel.js";
 import { supabaseAdmin } from "../_supabase";
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
@@ -156,7 +157,7 @@ async function callOpenAI(payload: any) {
     method: "POST",
     headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: "gpt-4.1-mini",
+      ...crmChatModel(),
       temperature: 0.62,
       response_format: { type: "json_object" },
       messages: [

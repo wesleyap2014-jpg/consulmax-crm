@@ -1,3 +1,4 @@
+import { crmChatModel } from "../../server/openaiCrmModel.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { getAuthUser, json, supabaseAdmin, unauthorized } from "../_supabase";
 
@@ -45,7 +46,7 @@ async function callOpenAI(system: string, user: string) {
     method: "POST",
     headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: "gpt-4.1-mini",
+      ...crmChatModel(),
       temperature: 0.55,
       response_format: { type: "json_object" },
       messages: [

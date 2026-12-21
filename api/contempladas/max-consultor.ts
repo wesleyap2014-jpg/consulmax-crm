@@ -1,3 +1,4 @@
+import { crmChatModel } from "../../server/openaiCrmModel.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { z } from "zod";
 import { getAuthUser, json, supabaseAdmin, unauthorized } from "../_supabase.js";
@@ -28,7 +29,7 @@ const criteriaSchema = z.object({
 });
 type Intent = "buscar" | "comercial" | "objecao" | "comparar" | "comissao" | "outro";
 type Interpretation = { patch: Partial<MaxCriteria>; intent: Intent; optionIndex: number | null };
-const model = process.env.OPENAI_MAX_CONTEMPLADAS_MODEL || "gpt-4.1-mini";
+const model = process.env.OPENAI_MAX_CONTEMPLADAS_MODEL;
 const STOCK_URL = "https://fragaebitelloconsorcios.com.br/api/json/contemplados";
 const today = () => new Date().toISOString();
 const tiny = (s: unknown, len = 1200) => String(s || "").slice(0, len);
@@ -41,7 +42,7 @@ async function askModel(system: string, payload: unknown, maxTokens = 300): Prom
       headers: { Authorization: "Bearer " + process.env.OPENAI_API_KEY, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(13000),
       body: JSON.stringify({
-        model, temperature: 0.15, max_tokens: maxTokens,
+        ...crmChatModel(model, maxTokens), temperature: 0.15,
         response_format: { type: "json_object" },
         messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(payload) }],
       }),

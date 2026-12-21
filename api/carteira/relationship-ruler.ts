@@ -1,3 +1,4 @@
+import { crmChatModel } from "../../server/openaiCrmModel.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { supabaseAdmin } from "../_supabase";
 import { randomUUID } from "node:crypto";
@@ -7,7 +8,7 @@ const CRM_TZ = process.env.CRM_TIMEZONE || "America/Porto_Velho";
 const APP_URL = String(process.env.PUBLIC_APP_URL || "https://crm.consulmaxconsorcios.com.br").replace(/\/$/, "");
 const LOGO_URL = `${APP_URL}/logo-consulmax.png`;
 const OPENAI_API_KEY = String(process.env.OPENAI_API_KEY || "");
-const OPENAI_MODEL = String(process.env.OPENAI_PERFORMANCE_MODEL || "gpt-4.1-mini");
+const OPENAI_MODEL = process.env.OPENAI_PERFORMANCE_MODEL;
 
 type Ruler = "inadimplencia" | "recuperacao";
 type CtaType = "regularizar" | "reparcelamento" | "ajuda" | "retomar_projeto";
@@ -230,7 +231,7 @@ async function maxDecision(context: any, fallback: Decision): Promise<Decision> 
       method: "POST",
       headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: OPENAI_MODEL,
+        ...crmChatModel(OPENAI_MODEL),
         temperature: 0.35,
         response_format: { type: "json_object" },
         messages: [

@@ -1,3 +1,4 @@
+import { crmChatModel } from "../server/openaiCrmModel.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { supabaseAdmin } from "./_supabase";
 import { sendTransactionalEmail, smtpErrorMessage } from "./_email-smtp.js";
@@ -5,7 +6,7 @@ import { sendTransactionalEmail, smtpErrorMessage } from "./_email-smtp.js";
 const CRM_TZ = process.env.CRM_TIMEZONE || "America/Porto_Velho";
 const CRM_PROFILE_URL = "https://crm.consulmaxconsorcios.com.br/perfil";
 const OPENAI_API_KEY = String(process.env.OPENAI_API_KEY || "");
-const OPENAI_MODEL = String(process.env.OPENAI_PERFORMANCE_MODEL || "gpt-4.1-mini");
+const OPENAI_MODEL = process.env.OPENAI_PERFORMANCE_MODEL;
 const LOGO_URL = "https://crm.consulmaxconsorcios.com.br/logo-consulmax.png";
 
 type UserRow = {
@@ -346,7 +347,7 @@ async function maxAnalysis(context: any) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: OPENAI_MODEL,
+        ...crmChatModel(OPENAI_MODEL),
         temperature: 0.3,
         response_format: { type: "json_object" },
         messages: [

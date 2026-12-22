@@ -54,6 +54,7 @@ const PublicPoliticaPrivacidade = React.lazy(() => import("./pages/PublicPolitic
 const FluxoDeCaixa = React.lazy(() => import("./pages/FluxoDeCaixa"));
 const Planejamento = React.lazy(() => import("./pages/SalaDeGuerraSemanal"));
 const MetasComerciaisPage = React.lazy(() => import("./pages/MetasComerciaisPage"));
+const MetaRenda = React.lazy(() => import("./pages/MetaRenda"));
 const CentralProjetos = React.lazy(() => import("./pages/CentralProjetos"));
 const MarketingCreativePipeline = React.lazy(() => import("./pages/MarketingCreativePipeline"));
 const Marketing = React.lazy(() => import("./pages/Marketing"));
@@ -132,6 +133,7 @@ export const router = createBrowserRouter([
           { path: "agenda", element: withSuspense(<Agenda />) },
           { path: "planejamento", element: withSuspense(<Planejamento />) },
           { path: "metas-comerciais", element: withSuspense(<MetasComerciaisPage />) },
+          { path: "meta-renda", element: withSuspense(<MetaRenda />) },
           { path: "central-projetos", element: withSuspense(<CentralProjetos />) },
           { path: "marketing/esteira", element: withSuspense(<MarketingCreativePipeline standalone />) },
           { path: "marketing", element: withSuspense(<Marketing />) },

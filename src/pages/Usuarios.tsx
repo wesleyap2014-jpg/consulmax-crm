@@ -168,6 +168,7 @@ type FormState = {
   email: string;
   celular: string;
   role: RoleUI;
+  cadastra_metas: boolean;
   scopes: Record<ScopeKey, boolean>;
   pix_type: "" | "cpf" | "email" | "telefone";
   pix_key: string;
@@ -201,6 +202,7 @@ const emptyForm = (): FormState => ({
   email: "",
   celular: "",
   role: "operacoes",
+  cadastra_metas: false,
   scopes: createDefaultScopes(),
   pix_type: "",
   pix_key: "",
@@ -345,6 +347,46 @@ export default function Usuarios() {
   const pageSize = 50;
   const [page, setPage] = useState(1);
   const [totalRows, setTotalRows] = useState(0);
+  const [accessMeta, setAccessMeta] = useState<Record<string, { profileName: string | null; categoryName: string | null }>>({});
+
+  async function loadAccessMeta(userIds: string[]) {
+    if (!userIds.length) {
+      setAccessMeta({});
+      return;
+    }
+    try {
+      const { data: assignments, error } = await supabase
+        .from("user_access_assignments")
+        .select("user_id,access_profile_id,partner_category_id")
+        .in("user_id", userIds);
+      if (error) throw error;
+
+      const profileIds = Array.from(new Set((assignments || []).map((row: any) => row.access_profile_id).filter(Boolean)));
+      const categoryIds = Array.from(new Set((assignments || []).map((row: any) => row.partner_category_id).filter(Boolean)));
+      const [profilesRes, categoriesRes] = await Promise.all([
+        profileIds.length
+          ? supabase.from("access_profiles").select("id,name").in("id", profileIds)
+          : Promise.resolve({ data: [], error: null }),
+        categoryIds.length
+          ? supabase.from("partner_categories").select("id,name").in("id", categoryIds)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      const profileNames = new Map(((profilesRes as any).data || []).map((row: any) => [row.id, row.name]));
+      const categoryNames = new Map(((categoriesRes as any).data || []).map((row: any) => [row.id, row.name]));
+      const next: Record<string, { profileName: string | null; categoryName: string | null }> = {};
+      for (const userId of userIds) next[userId] = { profileName: null, categoryName: null };
+      for (const row of assignments || []) {
+        next[(row as any).user_id] = {
+          profileName: (row as any).access_profile_id ? (profileNames.get((row as any).access_profile_id) as string | undefined) || null : null,
+          categoryName: (row as any).partner_category_id ? (categoryNames.get((row as any).partner_category_id) as string | undefined) || null : null,
+        };
+      }
+      setAccessMeta(next);
+    } catch (e) {
+      console.warn("[Usuarios] não foi possível carregar perfil/categoria", e);
+      setAccessMeta({});
+    }
+  }
 
   async function loadUsers() {
     setLoadingList(true);
@@ -361,7 +403,7 @@ export default function Usuarios() {
       let q = supabase
         .from("users")
         .select(
-          "id, auth_user_id, nome, email, role, phone, cep, logradouro, numero, bairro, cidade, uf, pix_type, pix_key, avatar_url, scopes, is_active, unit_id, hierarchy_level",
+          "id, auth_user_id, nome, email, role, phone, cep, logradouro, numero, bairro, cidade, uf, pix_type, pix_key, avatar_url, scopes, is_active, unit_id, hierarchy_level, cadastra_metas",
           { count: "exact" }
         )
         .order("nome", { ascending: true, nullsFirst: false })
@@ -375,6 +417,7 @@ export default function Usuarios() {
       const sorted = (data || []).sort((a: any, b: any) => compareText(a.nome, b.nome));
       setUsers(sorted);
       setTotalRows(count || 0);
+      await loadAccessMeta(sorted.map((row: any) => row.id));
     } catch (e: any) {
       alert("Falha ao carregar usuários: " + (e?.message || e));
     } finally {
@@ -443,6 +486,7 @@ export default function Usuarios() {
         unit_id: unitId || null,
         hierarchy_level: hierarchyLevel,
         is_active: true,
+        cadastra_metas: form.cadastra_metas,
       })
       .eq("email", lower(email));
 
@@ -482,6 +526,7 @@ export default function Usuarios() {
         pix_type: form.pix_type || null,
         pix_key: form.pix_type ? form.pix_key.trim() : null,
         is_active: true,
+        cadastra_metas: form.cadastra_metas,
       };
 
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
@@ -662,6 +707,7 @@ export default function Usuarios() {
         unit_id: editing.unit_id || null,
         hierarchy_level: (editing.hierarchy_level || "usuario") as HierarchyLevel,
         is_active: editing.is_active !== false,
+        cadastra_metas: editing.cadastra_metas === true,
       };
       if (avatar_url) update.avatar_url = avatar_url;
 
@@ -758,6 +804,19 @@ export default function Usuarios() {
             <span style={roleBadge(u.role)}>{String(u.role || "").toUpperCase()}</span>
           </td>
           <td style={td}>
+            <div style={{ fontWeight: 850 }}>{accessMeta[u.id]?.profileName || "Legado atual"}</div>
+            <div style={miniText}>Perfil de acesso</div>
+          </td>
+          <td style={td}>
+            {accessMeta[u.id]?.categoryName ? (
+              <span style={{ ...roleBadge("vendedor"), background: "#F3E8FF", color: "#6B21A8" }}>
+                {accessMeta[u.id]?.categoryName}
+              </span>
+            ) : (
+              <span style={miniText}>Não se aplica</span>
+            )}
+          </td>
+          <td style={td}>
             {unit ? (
               <div>
                 <div style={{ fontWeight: 850 }}>{unit.nome}</div>
@@ -818,7 +877,7 @@ export default function Usuarios() {
       <div style={heroCard}>
         <div>
           <h1 style={title}>Usuários</h1>
-          <p style={subtitle}>Cadastre usuários, vincule unidades e defina a hierarquia de acesso.</p>
+          <p style={subtitle}>Cadastre usuários, vincule unidades, defina a cascata, o Perfil de Acesso e a Categoria do Parceiro.</p>
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "flex-end" }}>
           <button onClick={() => setOpenUnits(true)} style={btnSecondary}>
@@ -859,7 +918,7 @@ export default function Usuarios() {
         <UsersTable
           loading={loadingList}
           emptyText="Nenhum usuário ativo encontrado."
-          colSpan={9}
+          colSpan={11}
           rows={renderUserRows(activeUsers)}
         />
 
@@ -874,7 +933,7 @@ export default function Usuarios() {
             <UsersTable
               loading={false}
               emptyText="Nenhum usuário inativo encontrado."
-              colSpan={9}
+              colSpan={11}
               rows={renderUserRows(inactiveUsers, true)}
             />
           </div>
@@ -1230,6 +1289,15 @@ export default function Usuarios() {
                 </Field>
               </div>
 
+              <label style={checkboxCard}>
+                <input
+                  type="checkbox"
+                  checked={form.cadastra_metas}
+                  onChange={(e) => setForm((s) => ({ ...s, cadastra_metas: e.target.checked }))}
+                />
+                Cadastra Metas
+              </label>
+
               <div style={scopesBox}>
                 <div style={{ fontWeight: 900, marginBottom: 4, gridColumn: "1 / -1" }}>Guias com acesso:</div>
                 {scopeCheckboxes}
@@ -1342,6 +1410,14 @@ export default function Usuarios() {
                     onChange={(e) => setEditing((s: any) => ({ ...s, is_active: e.target.checked }))}
                   />
                   Usuário ativo
+                </label>
+                <label style={checkboxCard}>
+                  <input
+                    type="checkbox"
+                    checked={editing.cadastra_metas === true}
+                    onChange={(e) => setEditing((s: any) => ({ ...s, cadastra_metas: e.target.checked }))}
+                  />
+                  Cadastra Metas
                 </label>
               </div>
             </div>
@@ -1528,7 +1604,9 @@ function UsersTable({
             <th style={th}>Foto</th>
             <th style={th}>Nome</th>
             <th style={th}>E-mail</th>
-            <th style={th}>Perfil</th>
+            <th style={th}>Papel</th>
+            <th style={th}>Perfil de Acesso</th>
+            <th style={th}>Categoria</th>
             <th style={th}>Unidade</th>
             <th style={th}>Nível</th>
             <th style={th}>Celular</th>

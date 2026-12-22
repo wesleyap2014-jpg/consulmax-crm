@@ -78,3 +78,27 @@ assert.equal(jobsFailureReason(Error("Credenciais recusadas.")),"credenciais rec
 assert.equal(await jobsStage("abrir_portal",async()=>123),123);
 await assert.rejects(()=>jobsStage("aguardar_autenticacao",async()=>{throw Error("Timeout secret value");}),e=>e.message==="BBC_STAGE:aguardar_autenticacao: tempo limite de carregamento excedido");
 assert.equal((await findJobsControl(fakePage([{role:"button",text:"Excel (XLSX)",id:"literal"}]),"Excel (XLSX)")).id,"literal");
+
+import { openJobsPortal, openJobsSalesPage } from "../dist/jobsPortal.js";
+const portal = new URL("https://jobs.consorcios.app/");
+const sales = new URL("https://jobs.consorcios.app/cartas?adm=BBC");
+const denied = async status => ({status:()=>status});
+await openJobsPortal({
+  url:()=>portal.href,
+  goto:async (href,opts)=>{assert.equal(href,portal.href);assert.equal(opts.waitUntil,"commit");return denied(200);},
+},portal);
+await assert.rejects(()=>openJobsPortal({url:()=>portal.href,goto:async()=>denied(403)},portal),/HTTP 403/);
+await assert.rejects(()=>openJobsPortal({url:()=>"https://example.invalid",goto:async()=>denied(200)},portal),/Destino inesperado/);
+let observed=portal.href, salesClicked=false;
+const tablePage=fakePage([{role:"button",text:"Tabela de Vendas",id:"menu"},{role:"button",text:"Todos",id:"all"}]);
+const baseRole=tablePage.getByRole;
+tablePage.getByRole=(role,opts)=>{
+  const loc=baseRole(role,opts),nth=loc.nth;
+  return {...loc,nth:i=>({...nth(i),click:async()=>{salesClicked=true;}})};
+};
+tablePage.url=()=>observed;
+tablePage.waitForURL=async (predicate,opts)=>{assert(salesClicked);assert.equal(opts.waitUntil,"commit");assert(predicate(sales));observed=sales.href;};
+await openJobsSalesPage(tablePage,portal.hostname);
+assert(salesClicked);
+await assert.rejects(()=>openJobsSalesPage({...tablePage,url:()=>"https://example.invalid",waitForURL:async()=>{}},portal.hostname),/Destino inesperado/);
+console.log("BBC+: navegação aguarda commit e confirma rota/controle sem depender do DOMContentLoaded.");

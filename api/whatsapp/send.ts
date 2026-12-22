@@ -1,3 +1,4 @@
+import { whatsappRecipient } from "./_identity.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 
@@ -169,6 +170,7 @@ async function readJson(response: Response) {
 async function sendTextMessage(params: {
   conversation_id: string;
   to: string;
+  bsuidTarget?: { bsuid: string; phoneNumberId: string };
   body: string;
   user_id?: string | null;
   sender_type?: string;
@@ -181,6 +183,7 @@ async function sendTextMessage(params: {
   const {
     conversation_id,
     to,
+    bsuidTarget,
     body,
     user_id,
     sender_type = "usuario",
@@ -190,11 +193,15 @@ async function sendTextMessage(params: {
     reply_to_body,
     reply_to_message_type,
   } = params;
-  const phone = onlyDigits(to);
+  const target = whatsappRecipient(to, bsuidTarget?.bsuid);
+  if (!target) return { ok: false, status: 400, error: "Destinatário inválido." };
+  const graphEndpoint = bsuidTarget
+    ? `https://graph.facebook.com/v25.0/${bsuidTarget.phoneNumberId}/messages`
+    : `${GRAPH_BASE}/${DEFAULT_PHONE_NUMBER_ID}/messages`;
   const sentAt = new Date().toISOString();
 
   const response = await fetch(
-    `${GRAPH_BASE}/${DEFAULT_PHONE_NUMBER_ID}/messages`,
+    graphEndpoint,
     {
       method: "POST",
       headers: {
@@ -203,7 +210,7 @@ async function sendTextMessage(params: {
       },
       body: JSON.stringify({
         messaging_product: "whatsapp",
-        to: phone,
+        ...target,
         ...(reply_to_meta_message_id
           ? { context: { message_id: reply_to_meta_message_id } }
           : {}),
@@ -451,6 +458,7 @@ async function resendStoredMessage(params: {
   message_id: string;
   conversation_id: string;
   to: string;
+  bsuidTarget?: { bsuid: string; phoneNumberId: string };
   user_id?: string | null;
 }) {
   const { data: message, error } = await supabaseAdmin
@@ -483,6 +491,7 @@ async function resendStoredMessage(params: {
     return sendTextMessage({
       conversation_id: params.conversation_id,
       to: params.to,
+      bsuidTarget: params.bsuidTarget,
       body: message.body,
       user_id: params.user_id,
       raw_payload_extra: retryExtra,
@@ -490,6 +499,7 @@ async function resendStoredMessage(params: {
   }
 
   if (["image", "video", "audio", "document"].includes(type)) {
+    if (params.bsuidTarget) return { ok: false, status: 400, error: "Reenvio sem telefone disponível apenas para texto." };
     const storedMedia = message.raw_payload?._consulmax_media;
     const bucket = storedMedia?.bucket || MEDIA_BUCKET;
     const storagePath = storedMedia?.storage_path;
@@ -803,6 +813,36 @@ async function processScheduledCampaigns() {
   };
 }
 
+async function lookupBsuidReply(conversationId: string, authorization: unknown) {
+  const token = typeof authorization === "string" ? authorization.match(/^Bearer (\S+)$/)?.[1] : null;
+  const anon = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  if (!token || !anon) return null;
+  const requester = createClient(SUPABASE_URL, anon, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  const { data: { user } } = await requester.auth.getUser(token);
+  if (!user) return null;
+  // Check the requester's row-level access before routing using server-side IDs.
+  const visible = await requester.from("whatsapp_conversations").select("id")
+    .eq("id", conversationId).maybeSingle();
+  if (visible.error || !visible.data) return null;
+  const conversation = await supabaseAdmin.from("whatsapp_conversations")
+    .select("contact_id,account_id").eq("id", conversationId).maybeSingle();
+  if (conversation.error || !conversation.data) return null;
+  const [contact, account] = await Promise.all([
+    supabaseAdmin.from("whatsapp_contacts").select("meta_waba_id,meta_bsuid,telefone,wa_id")
+      .eq("id", conversation.data.contact_id).maybeSingle(),
+    supabaseAdmin.from("whatsapp_accounts").select("phone_number_id")
+      .eq("id", conversation.data.account_id).maybeSingle(),
+  ]);
+  const { meta_waba_id, meta_bsuid, telefone, wa_id } = contact.data || {};
+  const phoneNumberId = account.data?.phone_number_id;
+  if (contact.error || account.error || !meta_waba_id || !meta_bsuid || telefone || wa_id ||
+      !/^\d+$/.test(String(phoneNumberId || ""))) return null;
+  return { bsuid: meta_bsuid, phoneNumberId, userId: user.id };
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "GET") {
     try {
@@ -839,19 +879,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       reply_to_message_type,
     } = req.body || {};
 
-    if (!conversation_id || !to) {
-      return res.status(400).json({
-        ok: false,
-        error: "conversation_id e to são obrigatórios.",
-      });
+    if (!conversation_id) {
+      return res.status(400).json({ ok: false, error: "conversation_id é obrigatório." });
+    }
+    let bsuidTarget: Awaited<ReturnType<typeof lookupBsuidReply>> = null;
+    if (!to) {
+      if (file_base64) return res.status(400).json({ ok: false, error: "Envio sem telefone disponível apenas para texto." });
+      bsuidTarget = await lookupBsuidReply(conversation_id, req.headers.authorization);
+      if (!bsuidTarget) return res.status(403).json({ ok: false, error: "Destinatário sem telefone não encontrado ou sem acesso." });
     }
 
     if (resend_message_id) {
       const result = await resendStoredMessage({
         message_id: resend_message_id,
         conversation_id,
-        to,
-        user_id,
+        to: to || "",
+        bsuidTarget: bsuidTarget || undefined,
+        user_id: bsuidTarget?.userId || user_id,
       });
       if (!result.ok)
         return res
@@ -898,9 +942,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const result = await sendTextMessage({
       conversation_id,
-      to,
+      to: to || "",
+      bsuidTarget: bsuidTarget || undefined,
       body,
-      user_id,
+      user_id: bsuidTarget?.userId || user_id,
       reply_to_meta_message_id,
       reply_to_message_id,
       reply_to_body,

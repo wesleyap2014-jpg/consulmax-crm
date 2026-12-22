@@ -1,3 +1,4 @@
+import { inboundIdentity, whatsappRecipient } from "./_identity.js";
 import {waitUntil} from "@vercel/functions";
 import { inboundPilot } from "../../server/maxPilot.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
@@ -56,7 +57,7 @@ async function findWhatsAppContactByAliases(phone: string) {
   if (!variants.length) return null;
   const byWa = await supabaseAdmin
     .from("whatsapp_contacts")
-    .select("id,lead_id,wa_id,telefone,nome")
+    .select("id,lead_id,wa_id,telefone,nome,meta_waba_id,meta_bsuid")
     .in("wa_id", variants)
     .order("updated_at", { ascending: false, nullsFirst: false })
     .limit(1)
@@ -64,7 +65,7 @@ async function findWhatsAppContactByAliases(phone: string) {
   if (!byWa.error && byWa.data?.id) return byWa.data;
   const byTel = await supabaseAdmin
     .from("whatsapp_contacts")
-    .select("id,lead_id,wa_id,telefone,nome")
+    .select("id,lead_id,wa_id,telefone,nome,meta_waba_id,meta_bsuid")
     .in("telefone", variants)
     .order("updated_at", { ascending: false, nullsFirst: false })
     .limit(1)
@@ -373,6 +374,7 @@ async function ensureMediaBucket() {
 async function sendPlainText(params: {
   phoneNumberId: string | null;
   to: string;
+  bsuid?: string | null;
   body: string;
   conversationId?: string | null;
   senderType?: string;
@@ -380,11 +382,13 @@ async function sendPlainText(params: {
   const {
     phoneNumberId,
     to,
+    bsuid,
     body,
     conversationId,
     senderType = "bot",
   } = params;
-  if (!META_TOKEN || !phoneNumberId || !to) return null;
+  const target = whatsappRecipient(to, bsuid);
+  if (!META_TOKEN || !phoneNumberId || !target) return null;
   try {
     const response = await fetch(`${GRAPH_BASE}/${phoneNumberId}/messages`, {
       method: "POST",
@@ -394,7 +398,7 @@ async function sendPlainText(params: {
       },
       body: JSON.stringify({
         messaging_product: "whatsapp",
-        to,
+        ...target,
         type: "text",
         text: { preview_url: false, body },
       }),
@@ -564,6 +568,7 @@ async function sendEvaluationThanks(params: {
   conversationId: string;
   phoneNumberId: string | null;
   to: string;
+  bsuid?: string | null;
   rating: string | null;
 }) {
   const body = params.rating
@@ -572,6 +577,7 @@ async function sendEvaluationThanks(params: {
   await sendPlainText({
     phoneNumberId: params.phoneNumberId,
     to: params.to,
+    bsuid: params.bsuid,
     body,
     conversationId: params.conversationId,
     senderType: "bot",
@@ -590,13 +596,15 @@ async function sendEvaluationThanks(params: {
     .eq("id", params.conversationId);
 }
 
-async function findActiveConversation(contactId: string) {
-  const { data, error } = await supabaseAdmin
+async function findActiveConversation(contactId: string, accountId?: string | null) {
+  let query = supabaseAdmin
     .from("whatsapp_conversations")
     .select(
       "id, unread_count, status, stage, queue, closed_at, last_message_at, created_at",
     )
-    .eq("contact_id", contactId)
+    .eq("contact_id", contactId);
+  if (accountId) query = query.eq("account_id", accountId);
+  const { data, error } = await query
     .not("status", "in", "(fechada,finalizado)")
     .not("stage", "in", "(finalizado)")
     .not("queue", "in", "(finalizado,fechado_ganho,fechado_perdido)")
@@ -611,13 +619,15 @@ async function findActiveConversation(contactId: string) {
   return data;
 }
 
-async function findRecentlyClosedConversationForRating(contactId: string) {
-  const { data, error } = await supabaseAdmin
+async function findRecentlyClosedConversationForRating(contactId: string, accountId?: string | null) {
+  let query = supabaseAdmin
     .from("whatsapp_conversations")
     .select(
       "id, unread_count, status, stage, queue, closed_at, last_message_at, created_at",
     )
-    .eq("contact_id", contactId)
+    .eq("contact_id", contactId);
+  if (accountId) query = query.eq("account_id", accountId);
+  const { data, error } = await query
     .or(
       "status.eq.fechada,status.eq.finalizado,stage.eq.finalizado,queue.eq.finalizado",
     )
@@ -638,27 +648,14 @@ async function handleSingleInboundMessage(
   payload: any,
   value: any,
   message: any,
+  entryId: unknown,
 ) {
   const phoneNumberId = value?.metadata?.phone_number_id || null;
   const displayPhoneNumber = value?.metadata?.display_phone_number || null;
   const accountId = await upsertAccount(phoneNumberId, displayPhoneNumber);
-  const contactFromMessage = message?.from;
-  const contactFromContacts =
-    value?.contacts?.find((c: any) => c?.wa_id === contactFromMessage) ||
-    value?.contacts?.[0];
-  const rawWaId = contactFromContacts?.wa_id || contactFromMessage;
-  const waId = onlyDigits(rawWaId);
-  if (!message || !waId) {
-    console.warn("WHATSAPP_IGNORED_MESSAGE_WITHOUT_WA_ID", {
-      hasMessage: !!message,
-      rawWaId,
-      from: contactFromMessage,
-      contacts: value?.contacts,
-    });
-    return;
-  }
+  const { phone: waId, bsuid, wabaId, name: nome } = inboundIdentity(value, message, entryId);
+  if (!message || (!waId && (!bsuid || !accountId))) return;
 
-  const nome = contactFromContacts?.profile?.name || null;
   const messageType = message?.type || "text";
   const body = extractMessageBody(message);
   const metaMessageId = message?.id || null;
@@ -682,25 +679,37 @@ async function handleSingleInboundMessage(
     hasMedia: !!mediaId,
   });
 
-  const existingContact = await findWhatsAppContactByAliases(waId);
+  const aliasResult = bsuid
+    ? await supabaseAdmin.from("whatsapp_contacts")
+        .select("id, lead_id, nome, telefone, meta_bsuid_opted_out")
+        .eq("meta_waba_id", wabaId).eq("meta_bsuid", bsuid).maybeSingle()
+    : null;
+  if (aliasResult?.error) throw aliasResult.error;
+  const alias = aliasResult?.data;
+  const phoneContact = waId ? await findWhatsAppContactByAliases(waId) : null;
+  // When both pre-existing records are distinct, keep their histories separate.
+  // Prefer the known phone contact for phone traffic while retaining the ID-only thread.
+  const existingContact = phoneContact || alias;
+  const phoneHasOtherAlias = !!phoneContact?.meta_bsuid &&
+    (phoneContact.meta_bsuid !== bsuid || phoneContact.meta_waba_id !== wabaId);
+  const bindAlias = !!bsuid && !phoneHasOtherAlias && (!alias || alias.id === existingContact?.id);
+  const identity = bindAlias ? { meta_waba_id: wabaId, meta_bsuid: bsuid } : {};
+  const enrichPhone = waId && alias && !phoneContact
+    ? { wa_id: waId, telefone: waId }
+    : {};
+  const contactColumns = "id, lead_id";
   const contactResult = existingContact?.id
-    ? await supabaseAdmin
-        .from("whatsapp_contacts")
-        .update({
-          nome: existingContact.nome || nome,
-          updated_at: inboundAt,
-        })
-        .eq("id", existingContact.id)
-        .select("id, lead_id")
-        .single()
-    : await supabaseAdmin
-        .from("whatsapp_contacts")
-        .upsert(
-          { wa_id: waId, telefone: waId, nome, updated_at: inboundAt },
-          { onConflict: "wa_id" },
-        )
-        .select("id, lead_id")
-        .single();
+    ? await supabaseAdmin.from("whatsapp_contacts")
+        .update({ ...identity, ...enrichPhone, nome: existingContact.nome || nome, updated_at: inboundAt })
+        .eq("id", existingContact.id).select(contactColumns).single()
+    : await supabaseAdmin.from("whatsapp_contacts").upsert(
+        { ...identity, wa_id: waId || null, telefone: waId || null, nome, updated_at: inboundAt },
+        { onConflict: waId ? "wa_id" : "meta_waba_id,meta_bsuid" },
+      ).select(contactColumns).single();
+
+  if (waId && alias?.meta_bsuid_opted_out && !optIn) {
+    await registerOptOut({ telefoneDigits: waId, nome, source: "whatsapp_inbound" });
+  }
 
   const contact = contactResult.data;
   const contactError = contactResult.error;
@@ -709,11 +718,13 @@ async function handleSingleInboundMessage(
     return;
   }
 
-  let conversation = await findActiveConversation(contact.id);
+  const scopedAccountId = waId ? null : accountId;
+  let conversation = await findActiveConversation(contact.id, scopedAccountId);
   let handledAsClosedRating = false;
   if (!conversation?.id && isRating) {
     const closedConversation = await findRecentlyClosedConversationForRating(
       contact.id,
+      scopedAccountId,
     );
     if (closedConversation?.id) {
       conversation = closedConversation;
@@ -822,12 +833,13 @@ async function handleSingleInboundMessage(
     return;
   }
 
-  if (await inboundPilot(supabaseAdmin,message,phoneNumberId,body,conversation.id,optOut,storedMedia,waitUntil)) return;
+  if (waId && await inboundPilot(supabaseAdmin,message,phoneNumberId,body,conversation.id,optOut,storedMedia,waitUntil)) return;
   if (handledAsClosedRating) {
     await sendEvaluationThanks({
       conversationId: conversation.id,
       phoneNumberId,
       to: waId,
+      bsuid: waId ? null : bsuid,
       rating: ratingValue(body),
     });
     console.log("WHATSAPP_RATING_RECEIVED", {
@@ -837,9 +849,18 @@ async function handleSingleInboundMessage(
     });
     return;
   }
+  if (optOut || optIn) {
+    const aliasContactId = alias?.id || (bindAlias || (!bsuid && phoneContact?.meta_bsuid) ? contact.id : null);
+    if (aliasContactId) {
+      const { error } = await supabaseAdmin.from("whatsapp_contacts")
+        .update({ meta_bsuid_opted_out: optOut }).eq("id", aliasContactId);
+      if (error) throw error;
+    }
+  }
+  const optedPhone = waId || alias?.telefone || "";
   if (optOut) {
     await registerOptOut({
-      telefoneDigits: waId,
+      telefoneDigits: optedPhone,
       nome,
       body,
       source: "whatsapp_inbound",
@@ -847,6 +868,7 @@ async function handleSingleInboundMessage(
     await sendPlainText({
       phoneNumberId,
       to: waId,
+      bsuid: waId ? null : bsuid,
       conversationId: conversation.id,
       senderType: "bot",
       body: "Pronto, você foi descadastrado da nossa lista de mensagens. Se quiser voltar a receber mensagens futuramente, responda VOLTAR.",
@@ -858,10 +880,11 @@ async function handleSingleInboundMessage(
     return;
   }
   if (optIn) {
-    await removeOptOut({ telefoneDigits: waId });
+    await removeOptOut({ telefoneDigits: optedPhone });
     await sendPlainText({
       phoneNumberId,
       to: waId,
+      bsuid: waId ? null : bsuid,
       conversationId: conversation.id,
       senderType: "bot",
       body: "Combinado! Você voltou a receber mensagens da Consulmax.",
@@ -958,7 +981,7 @@ async function handleInboundWebhook(payload: any) {
         continue;
       }
       for (const message of messages)
-        await handleSingleInboundMessage(payload, value, message);
+        await handleSingleInboundMessage(payload, value, message, entry?.id);
     }
   }
 }

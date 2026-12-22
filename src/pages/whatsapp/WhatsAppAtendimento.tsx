@@ -1217,6 +1217,7 @@ export default function WhatsAppAtendimento() {
       return alert(
         "Cliente fora da janela de 24h. Envie um modelo aprovado para reabrir.",
       );
+    if (selectedFile && !phoneOf(conv)) return alert("Sem telefone, o CRM só pode responder por texto.");
     setSending(true);
     try {
       const payload: any = {
@@ -1234,9 +1235,11 @@ export default function WhatsAppAtendimento() {
         payload.mime_type = selectedFile.type || "application/octet-stream";
         payload.caption = text;
       }
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
       const res = await fetch("/api/whatsapp/send", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(token && !phoneOf(conv) ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
@@ -1267,9 +1270,11 @@ export default function WhatsAppAtendimento() {
       );
     setRetryingId(message.id);
     try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
       const res = await fetch("/api/whatsapp/send", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(token && !phoneOf(active) ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({
           conversation_id: active.id,
           to: phoneOf(active),
@@ -1391,7 +1396,7 @@ export default function WhatsAppAtendimento() {
   async function finishConversation() {
     if (!active?.id) return;
     const now = new Date().toISOString();
-    if (sendSatisfaction && in24h(active))
+    if (sendSatisfaction && in24h(active) && phoneOf(active))
       await fetch("/api/whatsapp/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

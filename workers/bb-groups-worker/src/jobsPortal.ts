@@ -180,6 +180,26 @@ async function waitForLoginFields(page:Page,host:string){
   }
   throw Error("Tempo limite aguardando campos de login.");
 }
+// The main document may be usable even if a portal script delays DOMContentLoaded.
+export async function openJobsPortal(page:Page,url:URL){
+  const response=await page.goto(url.href,{waitUntil:"commit",timeout:90000});
+  assertJobsOrigin(page,url.hostname);
+  if(response&&response.status()>=400)throw Error("HTTP "+response.status());
+}
+
+export async function openJobsSalesPage(page:Page,host:string){
+  if(!isSalesPage(new URL(page.url()),host)){
+    await clickJobsControl(page,"Tabela de Vendas");
+    await page.waitForURL(u=>isSalesPage(u,host),{timeout:90000,waitUntil:"commit"});
+  }
+  assertJobsOrigin(page,host);
+  if(!isSalesPage(new URL(page.url()),host))throw Error("Rota inesperada.");
+  // URL/header alone do not guarantee that the sales table is available.
+  await findJobsControl(page,"Todos",60000);
+  assertJobsOrigin(page,host);
+  if(!isSalesPage(new URL(page.url()),host))throw Error("Rota inesperada.");
+}
+
 export async function readJobsExport(page: Page) {
   const url = new URL(required("BB_ROBOT_PORTAL_URL"));
   if (url.protocol !== "https:" || url.hostname !== "jobs.consorcios.app")
@@ -193,11 +213,7 @@ export async function readJobsExport(page: Page) {
         console.log("[bb-jobs] resposta HTTP de navegação: "+status);
     }catch{}
   });
-  await jobsStage("abrir_portal",async()=>{
-    const response=await page.goto(url.href,{waitUntil:"domcontentloaded",timeout:90000});
-    assertJobsOrigin(page,url.hostname);
-    if(response&&response.status()>=400)throw Error("HTTP "+response.status());
-  });
+  await jobsStage("abrir_portal",()=>openJobsPortal(page,url));
   const fields=await jobsStage("localizar_login",()=>waitForLoginFields(page,url.hostname));
   await jobsStage("enviar_login",async()=>{
     assertJobsOrigin(page,url.hostname);
@@ -206,14 +222,7 @@ export async function readJobsExport(page: Page) {
     await page.getByRole("button",{name:/^entrar/i}).click({timeout:30000});
   });
   await jobsStage("aguardar_autenticacao",()=>waitForJobsLogin(page,url.hostname));
-  await jobsStage("abrir_tabela",async()=>{
-    if(!isSalesPage(new URL(page.url()),url.hostname)){
-      await clickJobsControl(page,"Tabela de Vendas");
-      await page.waitForURL(u=>isSalesPage(u,url.hostname),{timeout:90000,waitUntil:"domcontentloaded"});
-    }
-    assertJobsOrigin(page,url.hostname);
-    if(!isSalesPage(new URL(page.url()),url.hostname))throw Error("Rota inesperada.");
-  });
+  await jobsStage("abrir_tabela",()=>openJobsSalesPage(page,url.hostname));
   console.log("[bb-jobs] Login concluído e tabela BBC+ aberta.");
   await jobsStage("selecionar_todos",()=>clickJobsControl(page,"Todos"));
   await jobsStage("atualizar_tabela",async()=>{

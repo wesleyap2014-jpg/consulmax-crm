@@ -21,14 +21,20 @@ export default function MetaRenda() {
     const { data: auth, error: ae } = await supabase.auth.getUser(); if (ae || !auth.user) throw ae || new Error("Entre no CRM para acessar esta página.");
     const { data: user, error: ue } = await supabase.from("users").select("id,auth_user_id,nome,unit_id,is_active").eq("auth_user_id", auth.user.id).maybeSingle();
     if (ue || !user) throw ue || new Error("Perfil não encontrado no CRM."); if (!user.is_active) throw new Error("Seu usuário está inativo.");
-    const [rr, sr, tr, hr] = await Promise.all([
+    const [rr, sr, tr, hr, adminRes] = await Promise.all([
       supabase.from("commission_config_tables").select("id,administradora,segmento,nome_tabela,percent_total,fluxo_percentuais,is_active").eq("is_active", true),
       supabase.from("commission_config_splits").select("table_id,unit_id,seller_id,seller_pct,unit_pct").eq("unit_id", user.unit_id),
       supabase.from("commission_config_settings").select("tax_pct").eq("id", 1).single(),
       supabase.rpc("meta_renda_historico_mensal"),
+      supabase.from("sim_admins").select("id").eq("slug", "embracon").single(),
     ]);
-    const err = rr.error || sr.error || tr.error || hr.error; if (err) throw err;
-    if (live) { setSellerId(user.id); setUnitId(user.unit_id || ""); setSellerName(user.nome || ""); setRules((rr.data || []) as Rule[]); setSplits((sr.data || []) as Split[]); setTaxPct(Number(tr.data?.tax_pct || 0)); setHistory((hr.data || []) as History[]); }
+    const err = rr.error || sr.error || tr.error || hr.error || adminRes.error; if (err) throw err;
+    const { data: catalogRows, error: catalogError } = await supabase.from("sim_tables").select("segmento,nome_tabela").eq("admin_id", adminRes.data.id);
+    if (catalogError) throw catalogError;
+    const embraconCatalog = new Set((catalogRows || []).map(t => JSON.stringify([t.segmento, t.nome_tabela])));
+    const currentRules = ((rr.data || []) as Rule[]).filter(rule => rule.administradora !== "EMBRACON" || embraconCatalog.has(JSON.stringify([rule.segmento, rule.nome_tabela])));
+    const currentRuleIds = new Set(currentRules.map(rule => rule.id));
+    if (live) { setSellerId(user.id); setUnitId(user.unit_id || ""); setSellerName(user.nome || ""); setRules(currentRules); setSplits(((sr.data || []) as Split[]).filter(split => currentRuleIds.has(split.table_id))); setTaxPct(Number(tr.data?.tax_pct || 0)); setHistory((hr.data || []) as History[]); }
   } catch (e: any) { if (live) setError(e?.message || "Não foi possível carregar os dados."); } finally { if (live) setLoading(false); } })(); return () => { live = false; }; }, []);
   const desiredNet = useMemo(() => parseMoney(incomeText), [incomeText]);
   const weights = useMemo(() => {

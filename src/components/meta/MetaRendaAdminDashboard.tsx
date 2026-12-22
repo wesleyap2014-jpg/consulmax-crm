@@ -9,7 +9,7 @@ const percent = (n: number) => `${new Intl.NumberFormat("pt-BR", { maximumFracti
 const monthKey = (i: number) => `m${String(i + 1).padStart(2, "0")}`;
 type Submission = { id: string; vendedor_id: string; auth_user_id: string; ano: number; renda_desejada: number; cenario: string; tabela_comissao: string; comissao_efetiva: number; status: string; criado_em: string; observacao_matriz: string | null; [key: string]: any };
 type Goal = { vendedor_id: string; ano: number; [key: string]: any };
-type Person = { id: string; nome: string; role: string; is_active: boolean | null };
+type Person = { id: string; nome: string; role: string; is_active: boolean | null; cadastra_metas: boolean | null };
 
 function valuesFor(row: Record<string, any>) { return MONTHS.map((_, i) => Number(row[monthKey(i)] || 0)); }
 
@@ -23,7 +23,7 @@ export default function MetaRendaAdminDashboard({ currentUserId }: { currentUser
     const [p, g, u] = await Promise.all([
       supabase.from("meta_renda_submissions").select("*").order("criado_em", { ascending: false }).limit(1000),
       supabase.from("metas_vendedores").select("*").order("ano", { ascending: false }),
-      supabase.from("users").select("id,nome,role,is_active").eq("is_active", true),
+      supabase.from("users").select("id,nome,role,is_active,cadastra_metas").eq("is_active", true),
     ]);
     const failure = p.error || g.error || u.error;
     if (failure) setError(failure.message);
@@ -33,7 +33,7 @@ export default function MetaRendaAdminDashboard({ currentUserId }: { currentUser
   useEffect(() => { void load(); }, [load]);
   const names = useMemo(() => new Map(people.map(p => [p.id, p.nome])), [people]);
   const pending = useMemo(() => submissions.filter(item => item.status === "pendente"), [submissions]);
-  const sellers = useMemo(() => people.filter(person => person.role === "vendedor" && person.id !== currentUserId), [people, currentUserId]);
+  const sellers = useMemo(() => people.filter(person => person.role === "vendedor" && person.cadastra_metas === true && person.id !== currentUserId), [people, currentUserId]);
   const latestSubmissionBySeller = useMemo(() => {
     const map = new Map<string, Submission>();
     for (const submission of submissions) {

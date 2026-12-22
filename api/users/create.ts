@@ -191,6 +191,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       avatar_url: avatar_url || null,
       pix_type: pix_type || null,
       pix_key: pix_key || null,
+      cadastra_metas: body?.cadastra_metas === true,
       // cpf: NÃO gravamos aqui por segurança — use trigger/RPC no banco p/ cpf_encrypted
     }
 

@@ -1,3 +1,4 @@
+import { crmChatModel } from "./openaiCrmModel.js";
 type Answer = "" | "sim" | "parcial" | "nao" | "nao_soube";
 const norm = (t: string) =>
   t
@@ -176,7 +177,7 @@ export async function interpretar(r: any, history: any[]) {
         Authorization: "Bearer " + process.env.OPENAI_API_KEY,
       },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        ...crmChatModel(),
         store: false,
         temperature: 0,
         response_format: { type: "json_object" },

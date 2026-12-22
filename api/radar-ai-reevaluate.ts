@@ -1,3 +1,4 @@
+import { crmResponsesModel } from "../server/openaiCrmModel.js";
 type AiOffer = {
   id: string;
   admin: string;
@@ -152,7 +153,7 @@ export default async function handler(req: any, res: any) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
+        ...crmResponsesModel(process.env.OPENAI_MODEL),
         input: [
           { role: "system", content: systemPrompt() },
           {

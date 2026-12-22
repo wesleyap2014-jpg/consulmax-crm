@@ -1,3 +1,4 @@
+import { crmChatModel } from "./openaiCrmModel.js";
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY!;
 export async function laboratorio(req: any, res: any, venda: any, db: any) {
   const registros = req.body.registros;
@@ -110,7 +111,7 @@ export async function laboratorio(req: any, res: any, venda: any, db: any) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "gpt-4.1-mini",
+      ...crmChatModel(),
       temperature: 0.2,
       store: false,
       response_format: { type: "json_object" },

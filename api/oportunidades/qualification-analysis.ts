@@ -1,3 +1,4 @@
+import { crmChatModel } from "../../server/openaiCrmModel.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 
@@ -308,7 +309,7 @@ FORMATO OBRIGATÓRIO
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-4.1-mini",
+        ...crmChatModel(),
         temperature: 0.1,
         response_format: { type: "json_object" },
         messages: [

@@ -1,3 +1,4 @@
+import { crmChatModel } from "../../server/openaiCrmModel.js";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { getAuthUser, json, supabaseAdmin, unauthorized } from "../_supabase";
 
@@ -90,7 +91,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const ai = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST", signal: AbortSignal.timeout(24000),
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.OPENAI_API_KEY },
-      body: JSON.stringify({ model: process.env.OPENAI_MODEL || "gpt-4.1-mini", temperature: 0.2,
+      body: JSON.stringify({ ...crmChatModel(process.env.OPENAI_MODEL), temperature: 0.2,
         response_format: { type: "json_object" },
         messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify({ contatos: data }) }] }),
     });

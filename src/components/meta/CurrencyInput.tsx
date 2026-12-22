@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from "react";
 const formatBRLNumber = (value: number) => new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number.isFinite(value) ? value : 0);
 const parseBRL = (text: string) => {
   const cleaned = text.trim().replace(/[^\d,.-]/g, "");
-  const normalized = cleaned.includes(",") ? cleaned.replace(/\./g, "").replace(",", ".") : cleaned;
+  const normalized = cleaned.includes(",")
+    ? cleaned.replace(/\./g, "").replace(",", ".")
+    : /^\d{1,3}(\.\d{3})+$/.test(cleaned) ? cleaned.replace(/\./g, "") : cleaned;
   const value = Number(normalized);
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 };

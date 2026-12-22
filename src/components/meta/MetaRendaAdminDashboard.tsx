@@ -1,0 +1,57 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Check, CircleAlert, Loader2, RefreshCw, X } from "lucide-react";
+import { supabase } from "@/lib/supabaseClient";
+
+const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+const money = (n: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 2 }).format(Number(n) || 0);
+const percent = (n: number) => `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 4 }).format(Number(n) || 0)}%`;
+const parseMoney = (text: string) => { const value = Number(text.replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", ".")); return Number.isFinite(value) ? Math.max(0, value) : 0; };
+const monthKey = (i: number) => `m${String(i + 1).padStart(2, "0")}`;
+type Submission = { id: string; vendedor_id: string; auth_user_id: string; ano: number; renda_desejada: number; cenario: string; tabela_comissao: string; comissao_efetiva: number; status: string; criado_em: string; observacao_matriz: string | null; [key: string]: any };
+type Goal = { vendedor_id: string; ano: number; [key: string]: any };
+type Person = { id: string; nome: string; is_active: boolean | null };
+
+function valuesFor(row: Record<string, any>) { return MONTHS.map((_, i) => Number(row[monthKey(i)] || 0)); }
+
+export default function MetaRendaAdminDashboard({ currentUserId }: { currentUserId: string }) {
+  const [tab, setTab] = useState<"pending" | "registered">("pending");
+  const [pending, setPending] = useState<Submission[]>([]); const [goals, setGoals] = useState<Goal[]>([]); const [people, setPeople] = useState<Person[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, number[]>>({}); const [notes, setNotes] = useState<Record<string, string>>({});
+  const [year, setYear] = useState(2027); const [loading, setLoading] = useState(true); const [busyId, setBusyId] = useState(""); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    const [p, g, u] = await Promise.all([
+      supabase.from("meta_renda_submissions").select("*").eq("status", "pendente").order("criado_em", { ascending: false }).limit(200),
+      supabase.from("metas_vendedores").select("*").order("ano", { ascending: false }),
+      supabase.from("users").select("id,nome,is_active"),
+    ]);
+    const failure = p.error || g.error || u.error;
+    if (failure) setError(failure.message);
+    else { setPending((p.data || []) as Submission[]); setGoals((g.data || []) as Goal[]); setPeople((u.data || []) as Person[]); }
+    setLoading(false);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const names = useMemo(() => new Map(people.map(p => [p.id, p.nome])), [people]);
+  const visibleGoals = goals.filter(g => Number(g.ano) === year);
+  const review = async (submission: Submission, status: "aprovada" | "reprovada") => {
+    if (busyId) return;
+    const values = drafts[submission.id] || valuesFor(submission);
+    setBusyId(submission.id); setError(""); setNotice("");
+    const { error: reviewError } = await supabase.rpc("review_meta_renda_submission", {
+      p_submission_id: submission.id, p_status: status, p_monthly_values: values, p_note: notes[submission.id] || null,
+    });
+    setBusyId("");
+    if (reviewError) { setError(reviewError.message); return; }
+    setNotice(status === "aprovada" ? "Meta aprovada e lançada em Metas Comerciais." : "Proposta reprovada. O vendedor poderá enviar outra proposta.");
+    await load();
+  };
+  if (loading) return <div className="flex min-h-[45vh] items-center justify-center gap-2 text-sm text-slate-600"><Loader2 className="h-5 w-5 animate-spin"/> Carregando metas da equipe...</div>;
+  return <main className="mx-auto max-w-7xl space-y-5 px-1 pb-10">
+    <header className="rounded-3xl bg-[#1E293F] px-6 py-7 text-white"><p className="text-xs font-bold uppercase tracking-[.18em] text-[#E0CE8C]">Consulmax · Matriz</p><h1 className="mt-2 text-3xl font-black">Planejamento de metas</h1><p className="mt-2 text-sm text-slate-200">Revise as propostas dos vendedores e acompanhe as metas oficiais lançadas em Metas Comerciais.</p></header>
+    {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><CircleAlert className="mr-2 inline h-4 w-4"/>{error}</div>}
+    {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{notice}</div>}
+    <div className="flex flex-wrap items-center justify-between gap-3"><div className="inline-flex rounded-xl border bg-white p-1"><button type="button" onClick={()=>setTab("pending")} className={`rounded-lg px-4 py-2 text-sm font-bold ${tab==="pending"?"bg-[#1E293F] text-white":"text-slate-600"}`}>Metas pendentes ({pending.length})</button><button type="button" onClick={()=>setTab("registered")} className={`rounded-lg px-4 py-2 text-sm font-bold ${tab==="registered"?"bg-[#1E293F] text-white":"text-slate-600"}`}>Metas cadastradas</button></div><button type="button" onClick={()=>void load()} className="inline-flex items-center gap-2 rounded-xl border bg-white px-3 py-2 text-xs font-bold text-slate-700"><RefreshCw className="h-4 w-4"/>Atualizar</button></div>
+    {tab === "pending" ? pending.length === 0 ? <div className="rounded-2xl border bg-white p-8 text-center text-sm text-slate-500">Nenhuma proposta pendente de aprovação.</div> : <div className="space-y-4">{pending.map(item=>{const values=drafts[item.id]||valuesFor(item);const seller=names.get(item.vendedor_id)||"Vendedor";const proposed=values.reduce((a,b)=>a+b,0);return <article key={item.id} className="rounded-3xl border border-amber-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-amber-800">Pendente · {item.ano}</p><h2 className="mt-1 text-lg font-extrabold text-[#1E293F]">{seller}</h2><p className="mt-1 text-xs text-slate-600">Cenário: {item.cenario} · {item.tabela_comissao}</p><p className="mt-1 text-xs text-slate-600">Renda desejada: <b>{money(Number(item.renda_desejada))}/mês</b> · Comissão efetiva: <b>{percent(Number(item.comissao_efetiva))}</b></p></div><div className="rounded-xl bg-slate-50 px-4 py-3 text-right"><p className="text-[10px] font-bold uppercase text-slate-500">Total de vendas proposto</p><p className="text-lg font-black text-[#1E293F]">{money(proposed)}</p></div></div><div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">{MONTHS.map((m,i)=><label key={m} className="text-xs font-bold text-slate-600">{m}<div className="relative"><span className="absolute left-2 top-2.5 text-[10px] text-slate-400">R$</span><input aria-label={`${m} ${item.ano}`} className="mt-1 w-full rounded-lg border border-slate-200 py-2 pl-7 pr-2 text-xs font-semibold text-slate-800" inputMode="decimal" value={new Intl.NumberFormat("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}).format(values[i])} onChange={e=>{const next=[...values];next[i]=parseMoney(e.target.value);setDrafts(prev=>({...prev,[item.id]:next}));}}/></div></label>)}</div><label className="mt-3 block text-xs font-semibold text-slate-600">Observação para o vendedor (opcional)<input className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-normal" value={notes[item.id]||""} onChange={e=>setNotes(prev=>({...prev,[item.id]:e.target.value}))} placeholder="Explique ajustes ou motivo da reprovação"/></label><div className="mt-4 flex flex-wrap gap-2"><button type="button" disabled={busyId===item.id} onClick={()=>void review(item,"aprovada")} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50"><Check className="h-4 w-4"/>{busyId===item.id?"Salvando…":"Aprovar e lançar meta"}</button><button type="button" disabled={busyId===item.id} onClick={()=>void review(item,"reprovada")} className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2.5 text-xs font-bold text-rose-700 disabled:opacity-50"><X className="h-4 w-4"/>Reprovar proposta</button></div></article>})}</div> : <section className="overflow-hidden rounded-3xl border bg-white shadow-sm"><div className="flex items-center justify-between border-b p-4"><div><h2 className="font-extrabold text-[#1E293F]">Metas cadastradas</h2><p className="mt-1 text-xs text-slate-500">Valores oficiais que alimentam Vendas &gt; Metas Comerciais.</p></div><select aria-label="Ano das metas cadastradas" className="rounded-xl border px-3 py-2 text-sm" value={year} onChange={e=>setYear(Number(e.target.value))}>{[2026,2027,2028,2029,2030].map(y=><option key={y}>{y}</option>)}</select></div>{visibleGoals.length===0?<p className="p-8 text-center text-sm text-slate-500">Nenhuma meta cadastrada para {year}.</p>:<div className="divide-y">{visibleGoals.map(goal=><div key={`${goal.vendedor_id}-${goal.ano}`} className="p-4"><div className="mb-3 flex flex-wrap justify-between gap-2"><b className="text-sm text-[#1E293F]">{names.get(goal.vendedor_id)||"Vendedor"}</b><b className="text-sm">Total anual: {money(valuesFor(goal).reduce((a,b)=>a+b,0))}</b></div><div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-12">{MONTHS.map((m,i)=><div key={m} className="rounded-lg bg-slate-50 p-2"><p className="text-[10px] font-bold text-slate-500">{m}</p><p className="text-xs font-bold text-slate-800">{money(Number(goal[monthKey(i)]||0))}</p></div>)}</div></div>)}</div>}</section>}
+    <p className="text-xs text-slate-500">Ao aprovar, os valores mensais editados serão gravados em Metas Comerciais. A proposta fica registrada como aprovada para consulta.</p>
+  </main>;
+}

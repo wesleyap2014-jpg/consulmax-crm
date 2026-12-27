@@ -143,7 +143,7 @@ function assertJobsOrigin(page:Page,host:string){
   if(u.hostname!==host||u.protocol!=="https:")throw Error("Destino inesperado no portal Jobs.");
 }
 function isSalesPage(u:URL,host:string){
-  return u.protocol==="https:"&&u.hostname===host&&u.pathname.replace(/\/$/,"")==="/cartas"&&u.searchParams.get("adm")==="BBC";
+  return u.protocol==="https:"&&u.hostname===host&&u.pathname.replace(/\/$/,"")==="/cartas"&&(!u.searchParams.has("adm")||u.searchParams.get("adm")==="BBC");
 }
 const LOGIN_ERROR=/^(?:cpf ou senha inv[aá]lid[oa]s?|usu[aá]rio ou senha inv[aá]lid[oa]s?|credenciais inv[aá]lidas|senha incorreta|dados inv[aá]lidos|login inv[aá]lido)[.!]?$/i;
 async function checkLoginError(page:Page){
@@ -188,13 +188,20 @@ export async function openJobsPortal(page:Page,url:URL){
 }
 
 export async function openJobsSalesPage(page:Page,host:string){
+  assertJobsOrigin(page,host);
   if(!isSalesPage(new URL(page.url()),host)){
-    await clickJobsControl(page,"Tabela de Vendas");
-    await page.waitForURL(u=>isSalesPage(u,host),{timeout:90000,waitUntil:"commit"});
+    // The portal menu can be covered by an overlay. Use its actual same-origin link.
+    const link=page.getByRole("link",{name:/^\s*Tabela de Vendas\s*$/i}).first();
+    await link.waitFor({state:"attached",timeout:30000});
+    const href=await link.getAttribute("href");
+    if(!href)throw Error("Link da tabela ausente.");
+    const destination=new URL(href,page.url());
+    if(!isSalesPage(destination,host))throw Error("Destino inesperado da tabela.");
+    const response=await page.goto(destination.href,{waitUntil:"commit",timeout:45000});
+    if(response&&response.status()>=400)throw Error("HTTP "+response.status());
   }
   assertJobsOrigin(page,host);
   if(!isSalesPage(new URL(page.url()),host))throw Error("Rota inesperada.");
-  // URL/header alone do not guarantee that the sales table is available.
   await findJobsControl(page,"Todos",60000);
   assertJobsOrigin(page,host);
   if(!isSalesPage(new URL(page.url()),host))throw Error("Rota inesperada.");

@@ -89,16 +89,21 @@ await openJobsPortal({
 },portal);
 await assert.rejects(()=>openJobsPortal({url:()=>portal.href,goto:async()=>denied(403)},portal),/HTTP 403/);
 await assert.rejects(()=>openJobsPortal({url:()=>"https://example.invalid",goto:async()=>denied(200)},portal),/Destino inesperado/);
-let observed=portal.href, salesClicked=false;
-const tablePage=fakePage([{role:"button",text:"Tabela de Vendas",id:"menu"},{role:"button",text:"Todos",id:"all"}]);
+let observed=portal.href, navigated=false;
+const tablePage=fakePage([{role:"button",text:"Todos",id:"all"}]);
 const baseRole=tablePage.getByRole;
-tablePage.getByRole=(role,opts)=>{
-  const loc=baseRole(role,opts),nth=loc.nth;
-  return {...loc,nth:i=>({...nth(i),click:async()=>{salesClicked=true;}})};
-};
+tablePage.getByRole=(role,opts)=>role==="link" ? {first:()=>({
+  waitFor:async()=>{},getAttribute:async()=>"/cartas/"
+})} : baseRole(role,opts);
 tablePage.url=()=>observed;
-tablePage.waitForURL=async (predicate,opts)=>{assert(salesClicked);assert.equal(opts.waitUntil,"commit");assert(predicate(sales));observed=sales.href;};
+tablePage.goto=async (href,opts)=>{
+  assert.equal(new URL(href).pathname,"/cartas/");
+  assert.equal(opts.waitUntil,"commit");
+  navigated=true;observed=href;return denied(200);
+};
 await openJobsSalesPage(tablePage,portal.hostname);
-assert(salesClicked);
-await assert.rejects(()=>openJobsSalesPage({...tablePage,url:()=>"https://example.invalid",waitForURL:async()=>{}},portal.hostname),/Destino inesperado/);
-console.log("BBC+: navegação aguarda commit e confirma rota/controle sem depender do DOMContentLoaded.");
+assert(navigated);
+await openJobsSalesPage(tablePage,portal.hostname);
+await assert.rejects(()=>openJobsSalesPage({...tablePage,url:()=>"https://example.invalid"},portal.hostname),/Destino inesperado/);
+await assert.rejects(()=>openJobsSalesPage({...tablePage,url:()=>portal.href,getByRole:()=>({first:()=>({waitFor:async()=>{},getAttribute:async()=>"/cartas?adm=OTHER"})})},portal.hostname),/Destino inesperado/);
+console.log("BBC+: navegação pelo link real e validação de origem e administradora aprovadas.");

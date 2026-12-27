@@ -67,7 +67,20 @@ function choosePortalPage(pages) {
 }
 
 async function readLoginState(page) {
-  return page.evaluate(() => {
+  // Read only the visible challenge status. Never interact with the challenge.
+  let challengeErrorCode = null;
+  for (const frame of page.frames()) {
+    if (!/https:\/\/challenges\.cloudflare\.com\//i.test(frame.url())) continue;
+    const element = await frame.frameElement().catch(() => null);
+    if (!element || !(await element.isVisible().catch(() => false))) continue;
+    const text = await frame.locator("body").innerText({ timeout: 1500 }).catch(() => "");
+    const code = text.match(/Error code:\s*(\d{3,10})/i)?.[1] || null;
+    if (code || /verification failed|unable to verify|falha na verifica[cç][aã]o|troubleshoot/i.test(text)) {
+      challengeErrorCode = code || "não informado";
+      break;
+    }
+  }
+  const state = await page.evaluate(() => {
     const bodyText = String(document.body?.innerText || "").replace(/\s+/g, " ").trim();
     const tokenElements = Array.from(document.querySelectorAll(
       'input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"], input[name*="turnstile" i], textarea[name*="turnstile" i]'
@@ -91,6 +104,11 @@ async function readLoginState(page) {
     verificationFailed: false,
     loginRejected: false,
   }));
+  return {
+    ...state,
+    verificationFailed: state.verificationFailed || Boolean(challengeErrorCode),
+    challengeErrorCode,
+  };
 }
 
 async function submitStoredCredentials(page) {
@@ -422,7 +440,7 @@ async function monitorSession(chrome, browser) {
 
         if (loginState.verificationFailed) {
           state = "cloudflare_rejected";
-          message = "O Cloudflare recusou a tentativa. Atualize a página e valide novamente.";
+          message = "A verificação Cloudflare falhou. Abra o navegador remoto e tente novamente. Se persistir, informe o código e o Ray ID ao suporte da Maggi." + (loginState.challengeErrorCode ? ` Código: ${loginState.challengeErrorCode}.` : "");
         } else if (loginState.tokenLength >= 20 && loginState.usernameVisible && loginState.passwordVisible) {
           if (!loginSubmitted) {
             loginSubmitted = true;

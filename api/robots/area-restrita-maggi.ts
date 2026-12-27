@@ -29,6 +29,7 @@ const ACTIVE_STATES = new Set([
   "queued",
   "starting",
   "waiting_cloudflare",
+  "cloudflare_rejected",
   "waiting_price_tables",
   "submitting_login",
   "price_tables_syncing",

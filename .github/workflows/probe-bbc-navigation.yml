@@ -1,0 +1,28 @@
+name: Diagnóstico BBC+ de navegação
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/probe-bbc-navigation.yml'
+      - 'workers/bb-groups-worker/scripts/probe-bbc-navigation.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.0-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar worker
+        working-directory: workers/bb-groups-worker
+        run: npm ci
+      - name: Verificar navegação sem alterar dados
+        working-directory: workers/bb-groups-worker
+        env:
+          BB_ROBOT_PORTAL_URL: ${{ secrets.BB_ROBOT_PORTAL_URL }}
+          BB_ROBOT_USERNAME: ${{ secrets.BB_ROBOT_USERNAME }}
+          BB_ROBOT_PASSWORD: ${{ secrets.BB_ROBOT_PASSWORD }}
+        run: node scripts/probe-bbc-navigation.mjs

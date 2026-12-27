@@ -253,7 +253,7 @@ while true; do
         echo "::notice title=Área Restrita Maggi::Sincronização concluída com sucesso."
         exit 0
         ;;
-      price_tables_error|error|cloudflare_rejected|login_not_confirmed)
+      price_tables_error|error|login_not_confirmed)
         FINALIZED="true"
         publish_runtime           "$state"           ""           "${message:-A execução terminou com erro.}"           "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
         echo "::error title=Área Restrita Maggi::${message:-A execução terminou com erro.}"

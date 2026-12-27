@@ -33,8 +33,26 @@ try {
   await page.getByRole("button",{name:/^entrar/i}).click({noWaitAfter:true});
   await page.waitForTimeout(5000);
   await state("após login");
-  const menu=page.getByText(/^\s*Tabela de Vendas\s*$/i).first();
-  if(await menu.isVisible().catch(()=>false)) await menu.click({noWaitAfter:true,timeout:15000});
+  const name=/^\s*Tabela de Vendas\s*$/i;
+  const candidates=[page.getByRole("button",{name}),page.getByRole("link",{name}),page.locator("button,a,[role=button]").filter({hasText:name}),page.getByText(name)];
+  for(let i=0;i<candidates.length;i++){
+    const loc=candidates[i];
+    for(let k=0;k<Math.min(await loc.count(),5);k++){
+      const el=loc.nth(k);
+      const info=await el.evaluate(e=>({tag:e.tagName,role:e.getAttribute("role"),href:(e.getAttribute("href")||"").split("?")[0].slice(0,120),cls:String(e.className).slice(0,140)})).catch(()=>({}));
+      console.log("[bb-probe] menu",i,k,JSON.stringify(info),"visible",await el.isVisible());
+    }
+  }
+  let clicked=false;
+  for(const loc of candidates){
+    for(const el of await loc.all()){
+      if(!await el.isVisible().catch(()=>false))continue;
+      try { await el.click({noWaitAfter:true,timeout:5000}); clicked=true; break; }
+      catch(e){console.log("[bb-probe] clique falhou",String(e.message).split("\n").filter(l=>/intercept|visible|stable|timeout|scroll/i.test(l)).slice(0,5).join(" ").slice(0,400));}
+    }
+    if(clicked)break;
+  }
+  await state("clique="+clicked);
   for(const ms of [3000,7000,15000]) { await page.waitForTimeout(ms); await state("após menu"); }
 } catch(e) {
   console.error("[bb-probe] falha",String(e?.name||"Error"));

@@ -1,6 +1,10 @@
 name: Sincronização BB Consórcios
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-bb-consorcios.yml'
   workflow_dispatch:
     inputs:
       automatic:

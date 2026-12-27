@@ -1,10 +1,5 @@
 name: Diagnóstico BBC+ de navegação
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/probe-bbc-navigation.yml'
-      - 'workers/bb-groups-worker/scripts/probe-bbc-navigation.mjs'
   workflow_dispatch:
 permissions:
   contents: read

@@ -92,9 +92,10 @@ await assert.rejects(()=>openJobsPortal({url:()=>"https://example.invalid",goto:
 let observed=portal.href, navigated=false;
 const tablePage=fakePage([{role:"button",text:"Todos",id:"all"}]);
 const baseRole=tablePage.getByRole;
-tablePage.getByRole=(role,opts)=>role==="link" ? {first:()=>({
-  waitFor:async()=>{},getAttribute:async()=>"/cartas/"
-})} : baseRole(role,opts);
+tablePage.getByRole=(role,opts)=>{
+  const loc=baseRole(role,opts);
+  return role==="link" ? {...loc,first:()=>({waitFor:async()=>{},getAttribute:async()=>"/cartas/"})} : loc;
+};
 tablePage.url=()=>observed;
 tablePage.goto=async (href,opts)=>{
   assert.equal(new URL(href).pathname,"/cartas/");

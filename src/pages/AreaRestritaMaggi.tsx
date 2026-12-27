@@ -112,6 +112,9 @@ function dateTime(value: unknown) {
 }
 
 function stateInfo(state?: string, running?: boolean) {
+  if (state === "cloudflare_rejected") {
+    return { label: "Cloudflare recusou a verificação", tone: "red", icon: AlertTriangle };
+  }
   if (state === "waiting_cloudflare") {
     return { label: "Aguardando Cloudflare", tone: "amber", icon: ShieldCheck };
   }
@@ -371,13 +374,13 @@ export default function AreaRestritaMaggi() {
         </div>
       )}
 
-      {status?.state === "waiting_cloudflare" && (
+      {(status?.state === "waiting_cloudflare" || status?.state === "cloudflare_rejected") && (
         <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-4 text-amber-900 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" />
             <div>
-              <p className="font-semibold">O Cloudflare precisa da sua confirmação</p>
-              <p className="mt-1 text-sm text-amber-800">Abra o navegador remoto e marque “Verify you are human”. O robô continuará sozinho depois disso.</p>
+              <p className="font-semibold">{status?.state === "cloudflare_rejected" ? "A verificação Cloudflare falhou" : "O Cloudflare precisa da sua confirmação"}</p>
+              <p className="mt-1 text-sm text-amber-800">{status?.state === "cloudflare_rejected" ? "Abra o navegador remoto e recarregue a página para tentar novamente. Se persistir, contate o suporte da Maggi com o código e o Ray ID." : "Abra o navegador remoto e conclua a verificação solicitada pelo portal."}</p>
             </div>
           </div>
           <Button

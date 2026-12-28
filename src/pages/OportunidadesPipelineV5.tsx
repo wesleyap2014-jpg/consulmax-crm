@@ -55,7 +55,6 @@ type StageUI =
   | "novo"
   | "contato_andamento"
   | "qualificacao_diagnostico"
-  | "proposta_apresentada"
   | "negociacao_follow_up"
   | "fechamento_documentacao"
   | "fechado_ganho"
@@ -183,7 +182,6 @@ const stageDbLabels: Record<StageUI, string> = {
   novo: "Novo",
   contato_andamento: "Contato em Andamento",
   qualificacao_diagnostico: "Qualificação e Diagnóstico",
-  proposta_apresentada: "Proposta Apresentada",
   negociacao_follow_up: "Negociação e Follow-up",
   fechamento_documentacao: "Fechamento e Documentação",
   fechado_ganho: "Fechado (Ganho)",
@@ -193,7 +191,6 @@ const stageLabels: Record<StageUI, string> = {
   novo: "Início",
   contato_andamento: "Qualificação",
   qualificacao_diagnostico: "Aguardando proposta",
-  proposta_apresentada: "Proposta apresentada",
   negociacao_follow_up: "Negociação e follow-up",
   fechamento_documentacao: "Fechamento / aguardando documentação",
   fechado_ganho: "Venda ganha",
@@ -203,8 +200,7 @@ const stageDescriptions: Record<Exclude<StageUI, "fechado_ganho" | "fechado_perd
   novo: "Novo contato cadastrado. Mova para Qualificação quando iniciar a conversa e começar a identificar o objetivo.",
   contato_andamento: "Investigue objetivo, prazo, orçamento e disponibilidade para lance. Avance quando houver informações suficientes para preparar a proposta.",
   qualificacao_diagnostico: "Diagnóstico concluído e proposta em preparação. Mova quando a proposta tiver sido apresentada ao cliente.",
-  proposta_apresentada: "A proposta já foi apresentada. Avance quando houver dúvidas, objeções ou necessidade de acompanhar a decisão.",
-  negociacao_follow_up: "Registre dúvidas, ajustes e o próximo contato. Avance quando o cliente decidir contratar.",
+  negociacao_follow_up: "O cliente já recebeu a proposta. Registre dúvidas, negociações e o próximo contato. Avance quando ele decidir contratar.",
   fechamento_documentacao: "Cliente decidiu contratar. Acompanhe documentos e formalização até confirmar a venda.",
 };
 const oldToStage: Record<string, StageUI> = {
@@ -217,8 +213,10 @@ const oldToStage: Record<string, StageUI> = {
   "Qualificando/Diagnóstico": "qualificacao_diagnostico",
   "Qualificação e Diagnóstico": "qualificacao_diagnostico",
   "Reunião Agendada": "qualificacao_diagnostico",
-  Proposta: "proposta_apresentada",
-  "Proposta Apresentada": "proposta_apresentada",
+  Proposta: "negociacao_follow_up",
+  "Proposta Apresentada": "negociacao_follow_up",
+  proposta_apresentada: "negociacao_follow_up",
+  negociacao_follow_up: "negociacao_follow_up",
   Negociação: "negociacao_follow_up",
   Negociacao: "negociacao_follow_up",
   "Proposta Apresentada/Negociação": "negociacao_follow_up",
@@ -233,7 +231,6 @@ const activeStages: ActiveStage[] = [
   "novo",
   "contato_andamento",
   "qualificacao_diagnostico",
-  "proposta_apresentada",
   "negociacao_follow_up",
   "fechamento_documentacao",
 ];
@@ -262,7 +259,9 @@ const normalizeText = (v?: string | null) =>
     .trim()
     .toLowerCase();
 const normalizeStage = (s?: string | null): StageUI =>
-  oldToStage[String(s || "").trim()] || "novo";
+  oldToStage[String(s || "").trim()] ||
+  Object.entries(oldToStage).find(([label]) => normalizeText(label) === normalizeText(s))?.[1] ||
+  "novo";
 const dbStage = (s: StageUI) => stageDbLabels[s];
 const moneyBase = (o: Opp) =>
   Number(o.valor_credito || o.credito_desejado || 0);
@@ -943,7 +942,6 @@ export default function OportunidadesPipelineV5() {
       novo: `${first}, vi seu interesse em consórcio. Posso te fazer 2 perguntas rápidas para entender seu objetivo e montar uma estratégia melhor?`,
       contato_andamento: `${first}, tudo bem? Quero entender melhor seu objetivo para te orientar com uma estratégia adequada. Podemos conversar?`,
       qualificacao_diagnostico: `${first}, com base no que você me passou, vou organizar crédito, parcela, lance e prazo de contemplação para te orientar melhor.`,
-      proposta_apresentada: `${first}, preparei uma proposta alinhada com seu objetivo. Posso te explicar os pontos principais agora?`,
       negociacao_follow_up: `${first}, ficou alguma dúvida ou ponto que você gostaria de ajustar na proposta? Posso comparar novas possibilidades para você.`,
       fechamento_documentacao: `${first}, estamos na etapa final. Vou te orientar nos documentos para avançarmos com segurança.`,
       fechado_ganho: `${first}, parabéns pela conquista! Vamos acompanhar tudo até a entrega do bem.`,

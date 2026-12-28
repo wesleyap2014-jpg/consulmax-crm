@@ -958,7 +958,7 @@ export default function OportunidadesPipelineV5() {
           <div style={eyebrow}>CRM Consulmax</div>
           <h1 style={titleStyle}>Oportunidades</h1>
           <p style={subtitleStyle}>
-            Funil comercial em seis fases, do novo lead ao fechamento.
+            Funil comercial em cinco fases, do novo lead ao fechamento.
           </p>
         </div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -2041,9 +2041,8 @@ const kpiScroller: React.CSSProperties = {
 };
 const kpiGrid: React.CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(6, minmax(180px, 1fr))",
+  gridTemplateColumns: `repeat(${activeStages.length}, minmax(160px, 1fr))`,
   gap: 10,
-  minWidth: 1130,
 };
 const kpiCard: React.CSSProperties = {
   background: "rgba(255,255,255,.84)",
@@ -2194,7 +2193,7 @@ const boardStyleV5: React.CSSProperties = {
   position: "relative",
   zIndex: 1,
   display: "grid",
-  gridTemplateColumns: "repeat(6, minmax(270px, 1fr))",
+  gridTemplateColumns: `repeat(${activeStages.length}, minmax(230px, 1fr))`,
   gap: 12,
   overflowX: "auto",
   paddingBottom: 18,

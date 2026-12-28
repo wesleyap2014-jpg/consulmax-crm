@@ -178,7 +178,8 @@ const chartColors = [
   "#0f766e",
 ];
 
-const stageLabels: Record<StageUI, string> = {
+// Mantém os valores já gravados no CRM para preservar a posição dos cartões.
+const stageDbLabels: Record<StageUI, string> = {
   novo: "Novo",
   contato_andamento: "Contato em Andamento",
   qualificacao_diagnostico: "Qualificação e Diagnóstico",
@@ -188,18 +189,23 @@ const stageLabels: Record<StageUI, string> = {
   fechado_ganho: "Fechado (Ganho)",
   fechado_perdido: "Fechado (Perdido)",
 };
+const stageLabels: Record<StageUI, string> = {
+  novo: "Início",
+  contato_andamento: "Qualificação",
+  qualificacao_diagnostico: "Aguardando proposta",
+  proposta_apresentada: "Proposta apresentada",
+  negociacao_follow_up: "Negociação e follow-up",
+  fechamento_documentacao: "Fechamento / aguardando documentação",
+  fechado_ganho: "Venda ganha",
+  fechado_perdido: "Venda perdida",
+};
 const stageDescriptions: Record<Exclude<StageUI, "fechado_ganho" | "fechado_perdido">, string> = {
-  novo: "Entrou no CRM e ainda não houve avanço comercial.",
-  contato_andamento:
-    "O vendedor está tentando contato ou já iniciou a conversa, mas ainda não levantou informações suficientes.",
-  qualificacao_diagnostico:
-    "Entendimento do objetivo, crédito desejado, capacidade de pagamento, entrada ou lance, prazo, urgência e segmento.",
-  proposta_apresentada:
-    "O cliente já recebeu ou participou da apresentação de uma solução concreta.",
-  negociacao_follow_up:
-    "Comparações, dúvidas, ajustes, análise de opções e acompanhamento da decisão.",
-  fechamento_documentacao:
-    "O cliente sinalizou positivamente e está em processo de envio de documentos, pagamento ou cadastramento da venda.",
+  novo: "Novo contato cadastrado. Mova para Qualificação quando iniciar a conversa e começar a identificar o objetivo.",
+  contato_andamento: "Investigue objetivo, prazo, orçamento e disponibilidade para lance. Avance quando houver informações suficientes para preparar a proposta.",
+  qualificacao_diagnostico: "Diagnóstico concluído e proposta em preparação. Mova quando a proposta tiver sido apresentada ao cliente.",
+  proposta_apresentada: "A proposta já foi apresentada. Avance quando houver dúvidas, objeções ou necessidade de acompanhar a decisão.",
+  negociacao_follow_up: "Registre dúvidas, ajustes e o próximo contato. Avance quando o cliente decidir contratar.",
+  fechamento_documentacao: "Cliente decidiu contratar. Acompanhe documentos e formalização até confirmar a venda.",
 };
 const oldToStage: Record<string, StageUI> = {
   Novo: "novo",
@@ -257,7 +263,7 @@ const normalizeText = (v?: string | null) =>
     .toLowerCase();
 const normalizeStage = (s?: string | null): StageUI =>
   oldToStage[String(s || "").trim()] || "novo";
-const dbStage = (s: StageUI) => stageLabels[s];
+const dbStage = (s: StageUI) => stageDbLabels[s];
 const moneyBase = (o: Opp) =>
   Number(o.valor_credito || o.credito_desejado || 0);
 const fmtBRL = (n?: number | null) =>
@@ -1108,6 +1114,9 @@ export default function OportunidadesPipelineV5() {
                   </div>
                   <div style={pill}>{allRows.length}</div>
                 </div>
+                <p style={{ margin: "6px 0 10px", fontSize: 12, lineHeight: 1.45, color: C.slate }}>
+                  {stageDescriptions[stage]}
+                </p>
                 <div style={columnTotal}>
                   {fmtBRLCompact(allRows.reduce((a, o) => a + moneyBase(o), 0))}
                 </div>

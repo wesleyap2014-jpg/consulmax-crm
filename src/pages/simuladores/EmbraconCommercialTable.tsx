@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { calcularBaseParcelinhaEmbracon } from "@/lib/embracon-installments";
 import { Button } from "@/components/ui/button";
 import { X } from "lucide-react";
 import type { EmbraconTableRow } from "./EmbraconTableManager";
@@ -23,9 +24,10 @@ function calcularParcelas(t: EmbraconTableRow, credito: number, forma: Forma, co
   const categoria = credito * (1 + adm + fr);
   const prazo = Math.max(1, Number(t.prazo_limite));
   // Espelha a fórmula de parcelas antes da contemplação do simulador da Embracon.
-  const base = rules.redutor_pre_contemplacao_enabled && rules.redutor_base === "valor_categoria"
-    ? categoria / prazo * fator
-    : (credito * fator + credito * Math.max(0, adm - antecip) + credito * fr * fator) / prazo;
+  const base = calcularBaseParcelinhaEmbracon({
+    credito, prazo, taxaAdm: adm, fundoReserva: fr, antecipacao: antecip, fator,
+    reduzirCategoria: rules.redutor_pre_contemplacao_enabled && rules.redutor_base === "valor_categoria",
+  });
   const antecipParcelas = Math.max(0, Number(t.antecip_parcelas || 0));
   const antecipMensal = antecipParcelas ? credito * antecip / antecipParcelas : 0;
   const seguro = comSeguro ? categoria * Number(t.seguro_prest_pct) : 0;

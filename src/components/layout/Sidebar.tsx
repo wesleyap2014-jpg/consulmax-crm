@@ -1,6 +1,7 @@
 // src/components/layout/Sidebar.tsx
 import { NavLink, Link, useLocation } from "react-router-dom";
-import { useMemo, useState, useEffect, type CSSProperties, type FC } from "react";
+import "./Sidebar.css";
+import { useMemo, useState, useEffect, type FC } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useAccess } from "@/access/AccessContext";
 import { guideKeyForPath } from "@/access/permissionCatalog";
@@ -72,89 +73,9 @@ const WESLEY_ID = "524f9d55-48c0-4c56-9ab8-7e6115e7c0b0";
 const LOGO_URL = "/logo-consulmax.png?v=3";
 const FALLBACK_URL = "/favicon.ico?v=3";
 
-const activePillStyle: CSSProperties = {
-  background: "linear-gradient(180deg, rgba(161,28,39,1) 0%, rgba(161,28,39,.96) 100%)",
-  border: "1px solid rgba(255,255,255,.18)",
-  boxShadow: "0 6px 18px rgba(161,28,39,.25), inset 0 -8px 20px rgba(255,255,255,.12)",
-};
-
-const glassHoverPill: CSSProperties = {
-  background: "rgba(255,255,255,.58)",
-  border: "1px solid rgba(255,255,255,.35)",
-  boxShadow: "inset 0 1px 2px rgba(0,0,0,.04)",
-  backdropFilter: "blur(6px)",
-  WebkitBackdropFilter: "blur(6px)",
-};
-
-const glassSidebarBase: CSSProperties = {
-  position: "relative",
-  background: "rgba(255,255,255,.55)",
-  borderRight: "1px solid rgba(255,255,255,.35)",
-  backdropFilter: "saturate(160%) blur(10px)",
-  WebkitBackdropFilter: "saturate(160%) blur(10px)",
-  boxShadow: "inset -8px 0 30px rgba(181,165,115,.10)",
-};
-
-const sbLiquidCanvas: CSSProperties = {
-  position: "absolute",
-  inset: 0,
-  zIndex: 0,
-  overflow: "hidden",
-  pointerEvents: "none",
-};
-
-const sbBlob: CSSProperties = {
-  position: "absolute",
-  width: 280,
-  height: 280,
-  borderRadius: "50%",
-  filter: "blur(40px)",
-  opacity: 0.55,
-};
-
-const sbBlob1: CSSProperties = {
-  left: -80,
-  top: -60,
-  background: "radial-gradient(closest-side, #A11C27, rgba(161,28,39,0))",
-  animation: "sbFloat1 26s ease-in-out infinite",
-};
-
-const sbBlob2: CSSProperties = {
-  right: -90,
-  bottom: -60,
-  background: "radial-gradient(closest-side, #1E293F, rgba(30,41,63,0))",
-  animation: "sbFloat2 30s ease-in-out infinite",
-};
-
-const sbGoldGlow: CSSProperties = {
-  position: "absolute",
-  right: -60,
-  top: "45%",
-  width: 180,
-  height: 180,
-  borderRadius: "50%",
-  background: "radial-gradient(closest-side, rgba(181,165,115,.35), rgba(181,165,115,0))",
-  filter: "blur(30px)",
-  opacity: 0.6,
-};
-
-const sbLiquidKeyframes = `
-@keyframes sbFloat1 { 0%{transform:translate(0,0) scale(1)} 50%{transform:translate(18px,14px) scale(1.06)} 100%{transform:translate(0,0) scale(1)} }
-@keyframes sbFloat2 { 0%{transform:translate(0,0) scale(1)} 50%{transform:translate(-16px,-10px) scale(1.05)} 100%{transform:translate(0,0) scale(1)} }
-`;
-
-const SidebarLiquidBG: FC = () => (
-  <div style={sbLiquidCanvas} aria-hidden>
-    <style>{sbLiquidKeyframes}</style>
-    <span style={{ ...sbBlob, ...sbBlob1 }} />
-    <span style={{ ...sbBlob, ...sbBlob2 }} />
-    <span style={{ ...sbGoldGlow }} />
-  </div>
-);
-
 const AlertDot: FC<{ label?: string }> = ({ label = "Há pendências para hoje" }) => (
   <span
-    className="ml-2 h-2.5 w-2.5 rounded-full bg-[#A11C27] animate-pulse shadow-[0_0_0_4px_rgba(161,28,39,0.25)]"
+    className="cm-alert-dot"
     aria-label={label}
     title={label}
   />
@@ -542,14 +463,7 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
   const groupHasVisibleItems = (key: GroupKey) =>
     navGroups[key].items.some((item) => canRenderItem(item));
 
-  const widthClass = useMemo(() => {
-    if (isSmall) return "w-[92vw] max-w-[360px]";
-    return collapsed ? "md:w-20" : "md:w-72";
-  }, [isSmall, collapsed]);
-
-  const textHidden = collapsed ? "md:opacity-0 md:pointer-events-none md:select-none md:w-0 opacity-100" : "opacity-100";
-  const pillPadding = collapsed ? "md:px-2.5 px-3" : "px-3";
-  const mobileTapFx = "active:scale-[0.99] active:opacity-90";
+  const widthClass = isSmall ? "w-[min(88vw,320px)]" : collapsed ? "md:w-[76px]" : "md:w-72";
 
   const groupOrder: GroupKey[] = ["marketing", "vendas", "pos", "fin", "admin", "max"];
   const flatItems = useMemo(
@@ -564,35 +478,22 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
 
   const isItemActive = (item: FlatItem) => Boolean(item.activeMatch?.(pathname));
 
-  const pillClass = (isActive: boolean) =>
-    `${pillPadding} py-2.5 rounded-2xl transition-colors flex items-center gap-2
-     ${mobileTapFx}
-     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-consulmax-primary/40
-     ${isActive ? "bg-consulmax-primary text-white" : "hover:bg-consulmax-neutral"}`;
-
   const renderNavItem = (item: FlatItem, compact = false) => {
     if (!canRenderItem(item)) return null;
-
     const Icon = item.icon;
-
     return (
       <NavLink
         key={`${item.to}-${item.label}`}
         to={item.to}
-        className={({ isActive }) => `${pillClass(isActive || isItemActive(item))} ${compact ? "justify-center" : ""}`}
-        style={({ isActive }) => (isActive || isItemActive(item) ? activePillStyle : glassHoverPill)}
+        className={({ isActive }) => `cm-nav-link ${isActive || isItemActive(item) ? "is-active" : ""} ${compact ? "is-compact" : ""}`}
         onClick={handleNav}
         title={item.label}
         end={item.end}
+        aria-label={item.label}
       >
-        <Icon className="h-4 w-4 shrink-0" />
-        {!compact && (
-          <span className="flex w-full min-w-0 items-center justify-between">
-            <span className="truncate">{item.label}</span>
-            {item.showDot && <AlertDot label={item.alertLabel} />}
-          </span>
-        )}
-        {compact && item.showDot && <AlertDot label={item.alertLabel} />}
+        <Icon className="cm-nav-icon" aria-hidden />
+        {!compact && <span className="cm-nav-label">{item.label}</span>}
+        {item.showDot && <AlertDot label={item.alertLabel} />}
       </NavLink>
     );
   };
@@ -602,124 +503,67 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
     if (!groupHasVisibleItems(key)) return null;
     const Icon = group.icon;
     const isOpen = openGroup === key;
-    const isActive = currentGroup === key;
-
     return (
       <button
         type="button"
-        onClick={() => {
-          if (collapsed) return;
-          setOpenGroup((prev) => (prev === key ? null : key));
-        }}
-        className={`${pillPadding} py-2.5 rounded-2xl transition-colors w-full flex items-center justify-between
-                    ${mobileTapFx}
-                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-consulmax-primary/40`}
-        style={isActive ? activePillStyle : glassHoverPill}
+        onClick={() => setOpenGroup((prev) => prev === key ? null : key)}
+        className={`cm-nav-group ${currentGroup === key ? "is-current" : ""}`}
         aria-expanded={isOpen}
+        aria-controls={`cm-nav-group-${key}`}
         title={group.title}
       >
-        <span className="flex items-center gap-2">
-          <Icon className="h-4 w-4" />
-          <span className="font-semibold">{group.title}</span>
-        </span>
-        <span className="opacity-90" aria-hidden>
-          {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-        </span>
+        <span className="cm-group-icon"><Icon className="h-4 w-4" aria-hidden /></span>
+        <span className="cm-nav-label">{group.title}</span>
+        <ChevronDown className={`cm-group-chevron ${isOpen ? "is-open" : ""}`} aria-hidden />
       </button>
     );
   };
 
   const AsideContent = (
     <aside
-      className={`${widthClass} border-r md:shadow md:sticky md:top-14
-                  md:min-h-[calc(100vh-56px)] md:h-auto
-                  h-[calc(100vh-56px)] p-3 overflow-y-auto overflow-x-hidden
-                  pb-[max(env(safe-area-inset-bottom),theme(spacing.6))]`}
-      style={glassSidebarBase}
+      className={`cm-sidebar ${widthClass} ${collapsed && !isSmall ? "cm-sidebar-collapsed" : ""}`}
       role="navigation"
       aria-label="Navegação principal"
     >
-      {!collapsed && <SidebarLiquidBG />}
-
-      <div
-        className="sticky top-0 z-[2] -mx-3 px-3 pt-0 pb-3"
-        style={{
-          background: "rgba(245,245,245,.65)",
-          backdropFilter: "saturate(160%) blur(10px)",
-          WebkitBackdropFilter: "saturate(160%) blur(10px)",
-          borderBottom: "1px solid rgba(255,255,255,.35)",
-        }}
-      >
+      <div className="cm-sidebar-header">
         {isSmall && (
-          <div className="flex items-center justify-end mb-2">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(false)}
-              className="inline-flex items-center justify-center rounded-xl border px-2.5 py-2 hover:bg-white/60"
-              style={glassHoverPill}
-              aria-label="Fechar menu"
-              title="Fechar"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
-        <Link
-          to="/inicio"
-          className="relative z-[1] flex items-center gap-3 mb-2"
-          onClick={handleNav}
-          aria-label="Ir para Início"
-        >
-          <img
-            src={LOGO_URL}
-            alt="Consulmax"
-            title="Consulmax"
-            width={40}
-            height={40}
-            loading="eager"
-            className="h-10 w-10 object-contain rounded-md bg-[#F5F5F5]"
-            onError={(event) => {
-              (event.currentTarget as HTMLImageElement).src = FALLBACK_URL;
-            }}
-          />
-
-          <div className={`flex flex-col leading-tight transition-opacity duration-200 ${textHidden}`}>
-            <span className="font-bold text-consulmax-primary text-lg">Consulmax</span>
-            <span className="text-xs text-consulmax-secondary -mt-0.5">Maximize as suas conquistas</span>
-          </div>
-        </Link>
-
-        <div className="relative z-[1]">
-          <button
-            type="button"
-            onClick={() => setCollapsed((value) => !value)}
-            className={`hidden md:inline-flex items-center justify-center rounded-xl border px-2.5 py-1.5 text-xs hover:bg-white/60
-                        ${mobileTapFx}
-                        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-consulmax-primary/40`}
-            title={collapsed ? "Expandir barra lateral" : "Ocultar barra lateral"}
-            aria-label={collapsed ? "Expandir barra lateral" : "Ocultar barra lateral"}
-            style={glassHoverPill}
-          >
-            {collapsed ? <ChevronsRight className="h-4 w-4" /> : <ChevronsLeft className="h-4 w-4" />}
-            {!collapsed && <span className="ml-1.5">Ocultar</span>}
+          <button type="button" className="cm-sidebar-close" onClick={() => setMobileOpen(false)} aria-label="Fechar menu">
+            <X className="h-4 w-4" />
           </button>
-        </div>
+        )}
+        <Link to="/inicio" className="cm-sidebar-brand" onClick={handleNav} aria-label="Consulmax, ir para Início">
+          <img src={LOGO_URL} alt="" width={40} height={40} className="cm-sidebar-logo" loading="eager"
+            onError={(event) => {
+              if (!event.currentTarget.src.endsWith("/favicon.ico?v=3")) event.currentTarget.src = FALLBACK_URL;
+            }} />
+          {(!collapsed || isSmall) && (
+            <span className="cm-brand-text">
+              <strong>Consulmax</strong>
+              <small>Maximize as suas conquistas</small>
+            </span>
+          )}
+        </Link>
+        {!isSmall && (
+          <button type="button" className="cm-sidebar-toggle" onClick={() => setCollapsed((value) => !value)}
+            title={collapsed ? "Expandir barra lateral" : "Recolher barra lateral"}
+            aria-label={collapsed ? "Expandir barra lateral" : "Recolher barra lateral"}>
+            {collapsed ? <ChevronsRight className="h-4 w-4" /> : <ChevronsLeft className="h-4 w-4" />}
+          </button>
+        )}
       </div>
-
-      <nav className="relative z-[1] grid gap-2 mt-3">
-        {collapsed && !isSmall && flatItems.map((item) => renderNavItem(item, true))}
-
-        {(!collapsed || isSmall) && (
+      <nav className="cm-sidebar-nav" aria-label="Páginas do CRM">
+        {collapsed && !isSmall ? flatItems.map((item) => renderNavItem(item, true)) : (
           <>
-            <div className="grid gap-2 border-b border-slate-300/40 pb-4 mb-1" aria-label="Acessos rápidos">
+            <div className="cm-quick-links" aria-label="Acessos rápidos">
+              <div className="cm-nav-caption">Acesso rápido</div>
               {quickLinks.map((item) => renderNavItem(item))}
             </div>
+            <div className="cm-nav-caption cm-modules-caption">Módulos</div>
             {groupOrder.map((key) => groupHasVisibleItems(key) ? (
-              <div key={key} className="grid gap-2">
+              <div key={key} className="cm-nav-section">
                 {renderSectionPill(key)}
                 {openGroup === key && (
-                  <div className="ml-4 grid gap-2">
+                  <div id={`cm-nav-group-${key}`} className="cm-nav-children">
                     {navGroups[key].items.map((item) => renderNavItem(item))}
                   </div>
                 )}
@@ -737,8 +581,7 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
-          className="fixed top-16 left-3 z-[60] rounded-2xl border px-3 py-2 text-sm bg-white/70 backdrop-blur hover:bg-white/80"
-          style={{ borderColor: "rgba(255,255,255,.45)" }}
+          className="cm-mobile-menu"
           aria-label="Abrir menu"
         >
           Menu

@@ -179,9 +179,14 @@
 .cm-sidebar :focus-visible, .cm-mobile-menu:focus-visible { outline: 2px solid #e0ce8c; outline-offset: 2px; }
 .cm-mobile-menu {
   position: fixed;
-  top: 12px;
-  left: 12px;
-  z-index: 40;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  cursor: pointer;
   padding: 9px 15px;
   border: 1px solid #53647e;
   border-radius: 10px;
@@ -232,4 +237,27 @@
 .cm-sidebar-collapsed .cm-sidebar-logo { width: 40px; height: 40px; }
 @media (max-width: 767px) {
   .cm-sidebar { height: 100dvh; }
+}
+
+/* Mobile drawer is mounted directly under document.body. */
+.cm-mobile-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  isolation: isolate;
+}
+.cm-mobile-backdrop { position: absolute; inset: 0; background: rgba(12, 20, 34, .58); }
+.cm-mobile-drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(88vw, 320px);
+  max-width: 100%;
+  height: 100%;
+  box-shadow: 8px 0 32px rgba(10, 19, 34, .28);
+}
+.cm-mobile-drawer .cm-sidebar { width: 100%; height: 100%; position: relative; top: 0; }
+@media (min-width: 768px) {
+  .cm-mobile-menu, .cm-mobile-layer { display: none; }
 }

@@ -26,6 +26,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useParams, useSearchParams } from "react-router-dom";
+import { calcularBaseParcelinhaEmbracon } from "@/lib/embracon-installments";
 import EmbraconTableManager from "./EmbraconTableManager";
 import EmbraconCommercialTable from "./EmbraconCommercialTable";
 import { Popover, PopoverButton, PopoverContent, PopoverClose } from "@/components/ui/popover";
@@ -34,7 +35,7 @@ import { Popover, PopoverButton, PopoverContent, PopoverClose } from "@/componen
 type UUID = string;
 
 type Lead = { id: UUID; nome: string; telefone?: string | null };
-type Admin = { id: UUID; name: string; rules?: any };
+type Admin = { id: UUID; name: string; rules?: any; reductor_mode?: string | null };
 
 type SimTable = {
   id: UUID;
@@ -467,14 +468,11 @@ function calcularSimulacao(i: CalcInput) {
   if (forma === "Reduzida 25%") fatorForma = 0.75;
   if (forma === "Reduzida 50%") fatorForma = 0.5;
 
-  const creditoReduzido = C * fatorForma;
-  const fundoReservaReduzido = C * frPct * fatorForma;
-  const taxaAdmLiquida = C * Math.max(0, taxaAdmFull - antecipPct);
-
-  const baseMensalPre =
-    redutorPreEnabled && redutorBase === "valor_categoria"
-      ? (valorCategoria / prazo) * fatorForma
-      : (creditoReduzido + taxaAdmLiquida + fundoReservaReduzido) / prazo;
+  const baseMensalPre = calcularBaseParcelinhaEmbracon({
+    credito: C, prazo, taxaAdm: taxaAdmFull, fundoReserva: frPct,
+    antecipacao: antecipPct, fator: fatorForma,
+    reduzirCategoria: redutorPreEnabled && redutorBase === "valor_categoria",
+  });
 
   const seguroMensal = seguro ? valorCategoria * seguroPrestPct : 0;
   const antParc = Math.max(0, Number(antecipParcelas) || 0);
@@ -569,7 +567,7 @@ function calcularSimulacao(i: CalcInput) {
   } as const;
 }
 
-function normalizeRules(raw: any) {
+function normalizeRules(raw: any, legacyReductorMode?: string | null) {
   const r = raw || {};
   const modelo_lance: "percentual" | "parcela" = r?.lance?.modelo ?? r?.modelo_lance ?? "percentual";
   const ofertBaseKind: "credito" | "valor_categoria" =
@@ -580,10 +578,14 @@ function normalizeRules(raw: any) {
   const embut_cap_adm_pct: number = r?.lance_embutido?.cap_pct ?? r?.embut_cap_adm_pct ?? 0.25;
   const modelo_lance_base: "credito" | "parcela_termo" = r?.modelo_lance_base ?? "credito";
   const limit_enabled = r?.limitador_parcela?.existe === false ? false : r?.limit_enabled ?? true;
-  const redutor_pre_contemplacao_enabled =
-    r?.redutor_pre_contratacao?.permite === true ? true : r?.redutor_pre_contemplacao_enabled === true;
+  // A configuração atual pode estar em rules ou no campo legado reductor_mode.
+  const legacyMode = legacyReductorMode === "valor_categoria" || legacyReductorMode === "categoria"
+    || legacyReductorMode === "credito" ? legacyReductorMode : null;
+  const redutor_pre_contemplacao_enabled = r?.redutor_pre_contratacao?.permite
+    ?? r?.redutor_pre_contemplacao_enabled ?? (legacyMode !== null);
+  const baseRedutor = r?.redutor_pre_contratacao?.base ?? r?.redutor_base ?? legacyMode;
   const redutor_base: "valor_categoria" | "credito" =
-    r?.redutor_base ?? (r?.limitador_parcela?.base === "categoria" ? "valor_categoria" : "valor_categoria");
+    baseRedutor === "credito" ? "credito" : "valor_categoria";
 
   return {
     modelo_lance,
@@ -750,7 +752,7 @@ export default function EmbraconPage() {
     (async () => {
       setLoading(true);
       const [{ data: a }, { data: t }, { data: l }] = await Promise.all([
-        supabase.from("sim_admins").select("id,name,rules").order("name", { ascending: true }),
+        supabase.from("sim_admins").select("id,name,rules,reductor_mode").order("name", { ascending: true }),
         supabase.from("sim_tables").select("*"),
         supabase.from("leads").select("id, nome, telefone").limit(80).order("created_at", { ascending: false }),
       ]);
@@ -793,7 +795,7 @@ export default function EmbraconPage() {
 
   const activeAdmin = useMemo(() => admins.find((a) => a.id === activeAdminId) || null, [admins, activeAdminId]);
   const adminRulesRaw = (activeAdmin?.rules || {}) as any;
-  const adminRules = useMemo(() => normalizeRules(adminRulesRaw), [adminRulesRaw]);
+  const adminRules = useMemo(() => normalizeRules(adminRulesRaw, activeAdmin?.reductor_mode), [adminRulesRaw, activeAdmin?.reductor_mode]);
   const allAdminTables = useMemo(() => tables.filter((t) => t.admin_id === activeAdminId), [tables, activeAdminId]);
   const adminTables = useMemo(() => allAdminTables.filter((t) => t.tabela_ativa !== false), [allAdminTables]);
   const segmentosDisponiveis = useMemo(
@@ -827,8 +829,14 @@ export default function EmbraconPage() {
     if (!tabelaSelecionada) return;
     setPrazoAte(tabelaSelecionada.prazo_limite);
     setFaixa({ min: tabelaSelecionada.faixa_min, max: tabelaSelecionada.faixa_max });
-    if (forma === "Reduzida 25%" && !tabelaSelecionada.contrata_reduzida_25) setForma("Parcela Cheia");
-    if (forma === "Reduzida 50%" && !tabelaSelecionada.contrata_reduzida_50) setForma("Parcela Cheia");
+    const formaPermitida = (forma === "Parcela Cheia" && tabelaSelecionada.contrata_parcela_cheia)
+      || (forma === "Reduzida 25%" && tabelaSelecionada.contrata_reduzida_25)
+      || (forma === "Reduzida 50%" && tabelaSelecionada.contrata_reduzida_50);
+    if (!formaPermitida) {
+      if (tabelaSelecionada.contrata_parcela_cheia) setForma("Parcela Cheia");
+      else if (tabelaSelecionada.contrata_reduzida_25) setForma("Reduzida 25%");
+      else if (tabelaSelecionada.contrata_reduzida_50) setForma("Reduzida 50%");
+    }
   }, [tabelaSelecionada, forma]);
 
   const embutCapPct = Math.min(Number(adminRules?.embut_cap_adm_pct ?? 0.25), 0.25);
@@ -931,7 +939,12 @@ export default function EmbraconPage() {
       : "Os recursos selecionados (" + brMoney(recursosTotais) + ") superam o lance total de "
         + brMoney(lanceTotalPrevisto) + ". Ajuste os valores para calcular."
     : null;
-  const podeCalcular = prazoValido && Number.isFinite(credito) && credito > 0
+  const formaValida = !!tabelaSelecionada && (
+    (forma === "Parcela Cheia" && tabelaSelecionada.contrata_parcela_cheia) ||
+    (forma === "Reduzida 25%" && tabelaSelecionada.contrata_reduzida_25) ||
+    (forma === "Reduzida 50%" && tabelaSelecionada.contrata_reduzida_50)
+  );
+  const podeCalcular = formaValida && prazoValido && Number.isFinite(credito) && credito > 0
     && Number.isInteger(prazoVenda) && Number.isInteger(parcContemplacao)
     && parcContemplacao > 0 && parcContemplacao < prazoVenda && recursosEspeciaisValidos;
 

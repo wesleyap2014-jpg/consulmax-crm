@@ -1,8 +1,9 @@
 // src/components/layout/Sidebar.tsx
 import { NavLink, Link, useLocation } from "react-router-dom";
+import { createPortal } from "react-dom";
 import "./Sidebar.css";
 import SidebarAccount from "./SidebarAccount";
-import { useMemo, useState, useEffect, type FC } from "react";
+import { useMemo, useState, useEffect, useRef, type FC } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useAccess } from "@/access/AccessContext";
 import { guideKeyForPath } from "@/access/permissionCatalog";
@@ -30,6 +31,7 @@ import {
   LineChart,
   Link as LinkIcon,
   MessageCircle,
+  Menu,
   Megaphone,
   UsersRound,
   ShieldCheck,
@@ -228,6 +230,8 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
   });
 
   const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileTrigger = useRef<HTMLButtonElement>(null);
+  const mobileDialog = useRef<HTMLDivElement>(null);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [navAlerts, setNavAlerts] = useState<NavAlerts>({
     oportunidades: false,
@@ -291,6 +295,28 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
 
     return () => {
       document.body.style.overflow = previousOverflow || "";
+    };
+  }, [mobileOpen, isSmall]);
+
+  useEffect(() => {
+    if (!isSmall) { setMobileOpen(false); return; }
+    if (!mobileOpen) return;
+    const dialog = mobileDialog.current;
+    const first = dialog?.querySelector<HTMLElement>("button, a[href]");
+    first?.focus();
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") { setMobileOpen(false); return; }
+      if (event.key !== "Tab" || !dialog) return;
+      const elements = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [tabindex="0"]'))
+        .filter(el => el.getClientRects().length > 0);
+      const firstEl = elements[0], lastEl = elements[elements.length - 1];
+      if (event.shiftKey && document.activeElement === firstEl) { event.preventDefault(); lastEl?.focus(); }
+      else if (!event.shiftKey && document.activeElement === lastEl) { event.preventDefault(); firstEl?.focus(); }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      mobileTrigger.current?.focus();
     };
   }, [mobileOpen, isSmall]);
 
@@ -579,34 +605,26 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
     </aside>
   );
 
-  return (
-    <>
-      {isSmall && (
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          className="cm-mobile-menu"
-          aria-label="Abrir menu"
-        >
-          Menu
+  if (isSmall) {
+    if (typeof document === "undefined") return null;
+    return createPortal(
+      <>
+        <button ref={mobileTrigger} type="button" className="cm-mobile-menu"
+          onClick={() => setMobileOpen(true)} aria-label="Abrir menu" aria-expanded={mobileOpen}
+          aria-controls={mobileOpen ? "cm-mobile-dialog" : undefined}>
+          <Menu size={20} aria-hidden /> <span>Menu</span>
         </button>
-      )}
-
-      {isSmall ? (
-        <>
-          {mobileOpen && <div className="fixed inset-0 z-[50] bg-black/40" onClick={() => setMobileOpen(false)} aria-hidden />}
-
-          <div
-            className={`fixed left-0 top-0 z-[55] h-dvh transform transition-transform duration-200 ${
-              mobileOpen ? "translate-x-0" : "-translate-x-full"
-            }`}
-          >
-            {AsideContent}
+        {mobileOpen && (
+          <div className="cm-mobile-layer">
+            <div className="cm-mobile-backdrop" onClick={() => setMobileOpen(false)} aria-hidden />
+            <div ref={mobileDialog} id="cm-mobile-dialog" className="cm-mobile-drawer"
+              role="dialog" aria-modal="true" aria-label="Menu do CRM">
+              {AsideContent}
+            </div>
           </div>
-        </>
-      ) : (
-        AsideContent
-      )}
-    </>
-  );
+        )}
+      </>, document.body
+    );
+  }
+  return AsideContent;
 }

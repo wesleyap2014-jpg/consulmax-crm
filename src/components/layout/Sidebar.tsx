@@ -1,6 +1,7 @@
 // src/components/layout/Sidebar.tsx
 import { NavLink, Link, useLocation } from "react-router-dom";
 import "./Sidebar.css";
+import SidebarAccount from "./SidebarAccount";
 import { useMemo, useState, useEffect, type FC } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { useAccess } from "@/access/AccessContext";
@@ -36,6 +37,7 @@ import {
   Target,
   Trophy,
   UserCog,
+  UserRound,
   Wallet,
   X,
 } from "lucide-react";
@@ -349,6 +351,7 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
 
   const quickLinks = useMemo<FlatItem[]>(() => [
     { to: "/inicio", label: "Início", icon: Home, end: true },
+    { to: "/perfil", label: "Meu Perfil", icon: UserRound, end: true },
     {
       to: "/atendimento-whatsapp",
       label: "WhatsApp",
@@ -572,6 +575,7 @@ export default function Sidebar({ onNavigate }: SidebarProps) {
           </>
         )}
       </nav>
+      <SidebarAccount collapsed={collapsed && !isSmall} onNavigate={handleNav} />
     </aside>
   );
 

@@ -34,7 +34,7 @@ export default function SidebarAccount({ collapsed, onNavigate }: { collapsed: b
       setAccount({ name, email, avatar: null });
       if (!path) return;
       let avatar: string | null = null;
-      if (/^https?:\\/\\//i.test(path)) avatar = path;
+      if (path.startsWith("https://") || path.startsWith("http://")) avatar = path;
       else {
         const { data } = await supabase.storage.from("avatars").createSignedUrl(path, 3600);
         avatar = data?.signedUrl || null;

@@ -1,7 +1,6 @@
 // src/App.tsx
 import React from "react";
 import ConsultorLeadAlert from "@/components/ConsultorLeadAlert";
-import Header from "@/components/layout/Header";
 import Sidebar from "@/components/layout/Sidebar";
 import { Outlet, useLocation } from "react-router-dom";
 import GiroDeCarteiraV2 from "@/pages/GiroDeCarteiraV2";
@@ -21,7 +20,6 @@ export default function App() {
     <AccessProvider>
       <WhatsAppNotificationsProvider>
         <div className="min-h-screen w-full bg-white text-foreground">
-          <Header />
           <ConsultorLeadAlert />
 
           <div className="flex">
@@ -31,7 +29,7 @@ export default function App() {
             {/* Área central com fundo "liquid glass" */}
             <main
               role="main"
-              className="relative flex-1 p-4 md:p-6 isolate min-h-[calc(100vh-56px)] overflow-auto"
+              className="relative min-w-0 flex-1 p-4 pt-16 md:p-6 isolate min-h-screen overflow-auto"
             >
               {/* CSS do efeito embutido para não depender de arquivo externo */}
               <style>{`

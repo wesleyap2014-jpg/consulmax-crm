@@ -1,3 +1,4 @@
+import ProposalDecisionAlert from "@/components/propostas/ProposalDecisionAlert";
 // src/App.tsx
 import React from "react";
 import ConsultorLeadAlert from "@/components/ConsultorLeadAlert";
@@ -92,6 +93,7 @@ export default function App() {
       <WhatsAppNotificationsProvider>
         <div className="min-h-screen w-full bg-white text-foreground">
           <ConsultorLeadAlert />
+          <ProposalDecisionAlert />
 
           <div className="flex">
             {/* Sidebar fixa/colável (onNavigate fecha drawer no mobile, se houver) */}

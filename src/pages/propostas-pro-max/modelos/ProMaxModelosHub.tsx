@@ -37,7 +37,6 @@ type ProMaxModelosHubProps = {
 };
 
 type AcquisitionDetailKey = "consortium" | "sac" | "price";
-type AlavancagemFinanceiraMode = "tradicional" | "acelerada";
 type AlavancagemPatrimonialMode = "tradicional" | "otimizada";
 
 const C = {
@@ -1499,54 +1498,11 @@ function SaleStrategyPanel({ traditional }: { traditional: AlavancagemFinanceira
   );
 }
 
-function AlavancagemTimeline({ flow }: { flow: AlavancagemFinanceiraFlow }) {
-  const { accelerated, summary } = flow;
-  const points = [
-    { label: "Entrada no grupo", value: flow.entries[0]?.installment || 0, detail: "Primeira parcela" },
-    { label: "Contemplação", value: summary.investmentUntilContemplation, detail: `Parcelas + lance próprio no mês ${summary.contemplationMonth}` },
-    { label: "Revenda com reforço", value: accelerated.resaleValue, detail: `Reforço de ${brPercent(accelerated.premiumRate)}` },
-  ];
-
-  return (
-    <div className="rounded-xl border bg-white p-5 shadow-sm">
-      <div className="flex items-center gap-2 text-sm font-black" style={{ color: C.navy }}>
-        <BarChart3 className="h-4 w-4" /> Linha estratégica
-      </div>
-      <div className="mt-5 grid gap-3 md:grid-cols-3">
-        {points.map((point, index) => (
-          <div key={point.label} className="relative rounded-lg border bg-slate-50 p-4">
-            {index < points.length - 1 ? (
-              <div className="absolute left-[calc(100%-8px)] top-1/2 hidden h-px w-7 bg-slate-300 md:block" />
-            ) : null}
-            <div className="text-xs font-black uppercase tracking-[.1em] text-slate-500">{point.label}</div>
-            <div className="mt-2 text-xl font-black" style={{ color: index === 2 ? C.ruby : index === 1 ? C.gold : C.navy }}>
-              {brMoney(point.value)}
-            </div>
-            <div className="mt-1 text-xs font-semibold text-slate-500">{point.detail}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function AlavancagemFinanceiraModel({
-  proposal,
-  params,
-  allowedModes,
-}: ProMaxModelosHubProps & { allowedModes?: AlavancagemFinanceiraMode[] }) {
-  const [mode, setMode] = useState<AlavancagemFinanceiraMode>("tradicional");
+function AlavancagemFinanceiraModel({ proposal, params }: ProMaxModelosHubProps) {
   const flow = useMemo(() => buildAlavancagemFinanceiraFlow(proposal, params), [proposal, params]);
-  const { correction, summary, traditional, accelerated } = flow;
+  const { correction, summary, traditional } = flow;
   const sorteio = traditional.scenarios[0];
   const lanceFixo = traditional.scenarios[1];
-  const visibleModes = allowedModes?.length ? allowedModes : (["tradicional", "acelerada"] as AlavancagemFinanceiraMode[]);
-  const acceleratedReinforcementRatio = accelerated.availableCredit > 0 ? accelerated.resaleValue / accelerated.availableCredit : 0;
-  const acceleratedWithoutTechnicalViability = acceleratedReinforcementRatio > 0.4;
-
-  useEffect(() => {
-    if (!visibleModes.includes(mode)) setMode(visibleModes[0] || "tradicional");
-  }, [mode, visibleModes]);
 
   return (
     <div className="space-y-4">
@@ -1560,8 +1516,7 @@ function AlavancagemFinanceiraModel({
               Estratégias para ampliar capital com consórcio
             </h2>
             <p className="mt-2 max-w-3xl text-sm text-slate-600">
-              Compare a alavancagem tradicional, voltada a projetos de prazo maior, com a alavancagem acelerada,
-              que usa lance estratégico, ágio sobre o capital pago e revenda da carta contemplada.
+              Alavancagem tradicional para projetos de prazo maior, com projeções de contemplação por sorteio e lance.
             </p>
           </div>
 
@@ -1573,111 +1528,36 @@ function AlavancagemFinanceiraModel({
             </div>
             <div className="rounded-lg border bg-slate-50 px-4 py-3 text-sm">
               <div className="text-xs font-bold uppercase tracking-[.08em] text-slate-500">
-                {mode === "tradicional" ? "Ágio revenda carta" : "Reforço venda"}
+                Ágio revenda carta
               </div>
               <div className="mt-1 text-xl font-black" style={{ color: C.ruby }}>
-                {brPercent(mode === "tradicional" ? traditional.saleRate : accelerated.premiumRate)}
+                {brPercent(traditional.saleRate)}
               </div>
               <div className="text-xs text-slate-500">
-                {mode === "tradicional" ? "Aplicado sobre o crédito disponível" : "Aplicado sobre parcelas + lance próprio"}
+                Aplicado sobre o crédito disponível
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {visibleModes.length > 1 ? (
-        <section className="grid gap-3 md:grid-cols-2">
-          {visibleModes.includes("tradicional") ? (
-            <AlavancagemSelectorCard
-              active={mode === "tradicional"}
-              label="Alavancagem Tradicional"
-              description="Projetos de prazo maior, comparando contemplação por sorteio e lance fixo."
-              onClick={() => setMode("tradicional")}
-            />
-          ) : null}
-          {visibleModes.includes("acelerada") ? (
-            <AlavancagemSelectorCard
-              active={mode === "acelerada"}
-              label="Alavancagem Acelerada"
-              description="Oferta de lance estratégico, ágio sobre valores pagos e revenda da carta."
-              onClick={() => setMode("acelerada")}
-            />
-          ) : null}
-        </section>
-      ) : null}
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric label="Crédito contratado" value={brMoney(summary.contractedCredit)} />
+        <Metric label="Crédito na contemplação" value={brMoney(summary.creditAtContemplation)} tone="gold" />
+        <Metric label="Valor investido até a contemplação" value={brMoney(summary.investmentUntilContemplation)} tone="ruby" />
+        <Metric label="Lance embutido" value={brMoney(summary.embeddedBidAtContemplation)} />
+      </section>
 
-      {mode === "tradicional" ? (
-        <>
-          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric label="Crédito contratado" value={brMoney(summary.contractedCredit)} />
-            <Metric label="Crédito na contemplação" value={brMoney(summary.creditAtContemplation)} tone="gold" />
-            <Metric label="Valor investido até a contemplação" value={brMoney(summary.investmentUntilContemplation)} tone="ruby" />
-            <Metric label="Lance embutido" value={brMoney(summary.embeddedBidAtContemplation)} />
-          </section>
+      <section className="grid gap-4 lg:grid-cols-2">
+        <TraditionalScenarioCard scenario={sorteio} tone="gold" />
+        <TraditionalScenarioCard scenario={lanceFixo} tone="ruby" />
+      </section>
 
-          <section className="grid gap-4 lg:grid-cols-2">
-            <TraditionalScenarioCard scenario={sorteio} tone="gold" />
-            <TraditionalScenarioCard scenario={lanceFixo} tone="ruby" />
-          </section>
-
-          <SaleStrategyPanel traditional={traditional} />
-        </>
-      ) : acceleratedWithoutTechnicalViability ? (
-        <TechnicalNoViabilityCard detail={`A relação Revenda com Reforço / Crédito Disponível ficou em ${brPercent(acceleratedReinforcementRatio)}, acima do limite técnico de 40,00%.`} />
-      ) : (
-        <>
-          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric label="Parcelas + lance próprio" value={brMoney(accelerated.investedValue)} tone="gold" />
-            <Metric label="Revenda com ágio" value={brMoney(accelerated.resaleValue)} />
-            <Metric label="Resultado bruto" value={brMoney(accelerated.grossResult)} tone="ruby" />
-            <Metric label="ROI da operação" value={brPercent(accelerated.roi)} tone="gold" />
-            <Metric label="Rentabilidade a.m." value={brPercent(accelerated.monthlyReturn)} />
-            <Metric label="Lance estratégico" value={brMoney(accelerated.strategicBid)} tone="ruby" />
-            <Metric label="Ágio aplicado" value={brPercent(accelerated.premiumRate)} />
-            <Metric label="Crédito disponível" value={brMoney(accelerated.availableCredit)} tone="gold" />
-          </section>
-
-          <section className="grid gap-4 lg:grid-cols-[.9fr_1.1fr]">
-            <div className="rounded-xl border bg-white p-5 shadow-sm">
-              <div className="flex items-center gap-2 text-sm font-black" style={{ color: C.navy }}>
-                <TrendingUp className="h-4 w-4" /> Mecânica acelerada
-              </div>
-              <div className="mt-4 space-y-3 text-sm">
-                <div className="flex justify-between gap-4 border-b pb-2">
-                  <span className="text-slate-500">Mês da contemplação/revenda</span>
-                  <strong style={{ color: C.navy }}>Mês {accelerated.contemplationMonth}</strong>
-                </div>
-                <div className="flex justify-between gap-4 border-b pb-2">
-                  <span className="text-slate-500">Parcelas pagas</span>
-                  <strong style={{ color: C.navy }}>{brMoney(accelerated.installmentsPaid)}</strong>
-                </div>
-                <div className="flex justify-between gap-4 border-b pb-2">
-                  <span className="text-slate-500">Lance próprio</span>
-                  <strong style={{ color: C.ruby }}>{brMoney(accelerated.ownBid)}</strong>
-                </div>
-                <div className="flex justify-between gap-4 border-b pb-2">
-                  <span className="text-slate-500">Lance embutido</span>
-                  <strong style={{ color: C.gold }}>{brMoney(accelerated.embeddedBid)}</strong>
-                </div>
-                <div className="flex justify-between gap-4 border-b pb-2">
-                  <span className="text-slate-500">Base para ágio</span>
-                  <strong style={{ color: C.navy }}>{brMoney(accelerated.investedValue)}</strong>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <span className="text-slate-500">Ágio financeiro projetado</span>
-                  <strong style={{ color: C.ruby }}>{brMoney(accelerated.premiumValue)}</strong>
-                </div>
-              </div>
-            </div>
-
-            <AlavancagemTimeline flow={flow} />
-          </section>
-        </>
-      )}
+      <SaleStrategyPanel traditional={traditional} />
     </div>
   );
 }
+
 
 function PatrimonialMonthlyChart({ flow, mode }: { flow: AlavancagemPatrimonialFlow; mode: AlavancagemPatrimonialMode }) {
   const [hovered, setHovered] = useState<PatrimonialChartPoint | null>(null);
@@ -4012,14 +3892,6 @@ export default function ProMaxModelosHub({ proposal, params, allowedModels }: Pr
     return MODELS.filter((item) => allowed.has(item.key));
   }, [allowedModels]);
   const model = visibleModels.find((item) => item.key === activeModel) || visibleModels[0] || MODELS[0];
-  const allowedAlavFinanceiraModes = useMemo(() => {
-    if (!allowedModels?.length) return undefined;
-    const allowed = new Set(allowedModels);
-    const modes: AlavancagemFinanceiraMode[] = [];
-    if (allowed.has("alav_financeira_tradicional")) modes.push("tradicional");
-    if (allowed.has("alav_financeira_acelerada")) modes.push("acelerada");
-    return modes.length ? modes : undefined;
-  }, [allowedModels]);
   const allowedAlavPatrimonialModes = useMemo(() => {
     if (!allowedModels?.length) return undefined;
     const allowed = new Set(allowedModels);
@@ -4139,7 +4011,7 @@ export default function ProMaxModelosHub({ proposal, params, allowedModels }: Pr
       ) : activeModel === "previdencia" ? (
         <PrevidenciaModel proposal={proposal} params={params} />
       ) : activeModel === "alav_financeira" ? (
-        <AlavancagemFinanceiraModel proposal={proposal} params={params} allowedModes={allowedAlavFinanceiraModes} />
+        <AlavancagemFinanceiraModel proposal={proposal} params={params} />
       ) : activeModel === "alav_patrimonial" ? (
         <AlavancagemPatrimonialModel proposal={proposal} params={params} allowedModes={allowedAlavPatrimonialModes} />
       ) : activeModel === "equity" ? (

@@ -1137,11 +1137,7 @@ export default function EmbraconPage() {
     };
 
 
-      const { data, error } = await supabase
-        .from("sim_simulations")
-        .insert(payload)
-        .select("id,code")
-        .single();
+      const { data, error } = await revisionState.saveSimulation(payload);
       if (error) throw error;
       if (!data?.id || !Number.isInteger(Number(data.code)) || Number(data.code) < 1) {
         throw new Error("O CRM não confirmou o código da simulação gravada.");

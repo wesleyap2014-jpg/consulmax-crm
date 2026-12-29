@@ -52,7 +52,7 @@ export default function ProposalDecisionAlert() {
     const { error } = await supabase.from("promax_decision_notifications").update({ read_at: new Date().toISOString() }).eq("id", notice.id);
     if (error) return;
     setNotices(prev => prev.filter(item => item.id !== notice.id));
-    if (open) navigate("/propostas-pro-max" + (notice.simulation_code ? "?codigo=" + notice.simulation_code : ""));
+    if (open) navigate("/propostas-pro-max" + (notice.simulation_code ? "?codigo=" + notice.simulation_code + "&retorno=1" : ""));
   }
   const current = notices[0];
   if (!current) return null;
@@ -69,7 +69,7 @@ export default function ProposalDecisionAlert() {
         </div>
         <button type="button" aria-label="Marcar aviso como lido" onClick={() => void dismiss(current, false)} className="rounded p-1 text-slate-500"><X className="h-4 w-4" /></button>
       </div>
-      <button type="button" onClick={() => void dismiss(current, true)} className="mt-3 rounded-lg bg-[#A11C27] px-3 py-2 text-sm font-bold text-white">Abrir Propostas Pró Max</button>
+      <button type="button" onClick={() => void dismiss(current, true)} className="mt-3 rounded-lg bg-[#A11C27] px-3 py-2 text-sm font-bold text-white">Ver proposta e retorno</button>
     </aside>
   );
 }

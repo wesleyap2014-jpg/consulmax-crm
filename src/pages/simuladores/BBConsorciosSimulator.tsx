@@ -1082,7 +1082,7 @@ ${wa}`;
         lance_embutido_parcelas: 0,
         antecip_parcelas: 0,
       };
-      const { data, error } = await supabase.from("sim_simulations").insert(payload).select("id,code").single();
+      const { data, error } = await revisionState.saveSimulation(payload);
       if (error) throw error;
       const code = Number(data?.code);
       if (!data?.id || !Number.isSafeInteger(code) || code < 1) {

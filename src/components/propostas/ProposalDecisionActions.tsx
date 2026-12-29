@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 
 type Decision = "approved" | "adjustment" | "declined_yes" | "declined_no";
-type Props = { slug: string; pin: string; code?: number };
+type Props = { slug: string; pin: string; code?: number; revisionKey: string };
 
-export default function ProposalDecisionActions({ slug, pin, code }: Props) {
+export default function ProposalDecisionActions({ slug, pin, code, revisionKey }: Props) {
   const [step, setStep] = useState<"actions" | "reason" | "continuation" | "done">("actions");
   const [reason, setReason] = useState("");
   const [continuation, setContinuation] = useState<"yes" | "no" | null>(null);
@@ -19,7 +19,7 @@ export default function ProposalDecisionActions({ slug, pin, code }: Props) {
       const response = await fetch("/api/propostas-pro-max/decision", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, pin, code, decision, reason: decision.startsWith("declined") ? reason : undefined })
+        body: JSON.stringify({ slug, pin, code, decision, revisionKey, reason: decision.startsWith("declined") ? reason : undefined })
       });
       const data = await response.json();
       if (!response.ok || !data.ok) throw new Error(data.error || "Não foi possível registrar sua decisão.");

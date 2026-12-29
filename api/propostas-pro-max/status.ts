@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
+import { proposalRevisionKey } from "../../src/lib/proposalRevisionKey";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Cache-Control", "no-store");
@@ -11,8 +12,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!url || !anon || !service) return res.status(503).json({ error: "Serviço indisponível." });
   if (!token) return res.status(401).json({ error: "Sessão inválida." });
   const codes: number[] = Array.isArray(req.body?.codes)
-    ? [...new Set<number>(req.body.codes.filter((n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0))].slice(0,100)
-    : [];
+    ? [...new Set<number>(req.body.codes.filter((n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0))].slice(0,100) : [];
   if (!codes.length) return res.status(200).json({});
   try {
     const userDb = createClient(url, anon, { global: { headers: { Authorization: "Bearer " + token } }, auth: { persistSession: false, autoRefreshToken: false } });
@@ -27,15 +27,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .select("id,simulation_codes").overlaps("simulation_codes", [...allowed]);
     if (shareError) throw shareError;
     if (!shares?.length) return res.status(200).json({});
-    const { data: decisions, error: decisionError } = await db.from("promax_decision_notifications")
-      .select("share_id,scope_key,simulation_code,decision,created_at").in("share_id",shares.map(s => s.id))
-      .order("created_at",{ascending:false}).limit(2000);
-    if (decisionError) throw decisionError;
-    const byShare = new Map(shares.map(s => [s.id, (s.simulation_codes || []).map(Number) as number[]]));
-    const result: Record<number, {decision:string;created_at:string}> = {};
-    for (const d of decisions || []) {
+    const allCodes = [...new Set(shares.flatMap(s => (s.simulation_codes || []).map(Number)))];
+    const [versions, decisions] = await Promise.all([
+      db.from("sim_simulations").select("code,promax_revision").in("code",allCodes),
+      db.from("promax_decision_notifications").select("share_id,scope_key,simulation_code,decision,created_at,reason,client_name,revision_key")
+        .in("share_id",shares.map(s => s.id)).order("created_at",{ascending:false}).limit(2000)
+    ]);
+    if (versions.error || decisions.error) throw versions.error || decisions.error;
+    const byCode = new Map((versions.data || []).map(r => [Number(r.code),r]));
+    const byShare = new Map(shares.map(s => [s.id,(s.simulation_codes || []).map(Number) as number[]]));
+    type Entry = {decision:string;created_at:string;reason:string|null;client_name:string;current:boolean};
+    const result: Record<number, {decision:string|null;created_at:string;history:Entry[]}> = {};
+    for (const d of decisions.data || []) {
       const targets = d.scope_key === "group" ? byShare.get(d.share_id) || [] : [Number(d.simulation_code || d.scope_key)];
-      for (const n of targets) if (allowed.has(n) && !result[n]) result[n] = { decision:d.decision, created_at:d.created_at };
+      const currentKey = proposalRevisionKey(targets.map(n => byCode.get(n) || {code:n}));
+      const current = (d.revision_key || "0") === currentKey;
+      for (const n of targets) {
+        if (!allowed.has(n)) continue;
+        const entry: Entry = {decision:d.decision,created_at:d.created_at,reason:d.reason,client_name:d.client_name,current};
+        const item = result[n] ||= {decision:null,created_at:d.created_at,history:[]};
+        if (current && !item.decision) { item.decision = d.decision; item.created_at = d.created_at; }
+        item.history.push(entry);
+      }
     }
     return res.status(200).json(result);
   } catch { return res.status(500).json({ error: "Não foi possível consultar os status." }); }

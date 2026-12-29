@@ -1,3 +1,4 @@
+import { proposalRevisionKey } from "../../src/lib/proposalRevisionKey";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
 import { createHmac } from "node:crypto";
@@ -42,7 +43,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
   if (!url || !key) return reply(res, 503, { error: "Serviço indisponível." });
-  const { slug, pin, decision, code, reason } = req.body || {};
+  const { slug, pin, decision, code, reason, revisionKey } = req.body || {};
   if (typeof slug !== "string" || !/^[a-zA-Z0-9_-]{8,100}$/.test(slug) ||
       typeof pin !== "string" || !/^\d{4}$/.test(pin) ||
       !["approved", "adjustment", "declined_yes", "declined_no"].includes(decision) ||
@@ -67,8 +68,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return reply(res, 400, { error: "Proposta inválida." });
     const scope = code != null ? String(code) : "group";
     const targetCodes = code != null ? [code] : codes;
-    const { data: sims, error: simError } = await db.from("sim_simulations").select("code,lead_nome").in("code", targetCodes);
+    const { data: sims, error: simError } = await db.from("sim_simulations").select("code,lead_nome,promax_revision").in("code", targetCodes);
     if (simError || !sims?.length) return reply(res, 404, { error: "Proposta não encontrada." });
+    const currentRevision = proposalRevisionKey(sims);
+    if (String(revisionKey ?? "0") !== currentRevision)
+      return reply(res, 409, { error: "A proposta foi atualizada. Aguarde a atualização da tela e confira os novos valores." });
     const client = String(sims[0].lead_nome || "Cliente").slice(0, 100);
     const consultant = share.consultant || {};
     let recipient: any = null;
@@ -90,7 +94,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (decision === "adjustment" && !contactPhone) return reply(res, 503, { error: "WhatsApp do consultor indisponível." });
     const { data: inserted, error: insertError } = await db.from("promax_decision_notifications").insert({
       share_id: share.id, scope_key: scope, simulation_code: code ?? (codes.length === 1 ? codes[0] : null),
-      recipient_auth_id: recipient.auth_user_id, decision, client_name: client, reason: explanation || null,
+      recipient_auth_id: recipient.auth_user_id, decision, revision_key: currentRevision, client_name: client, reason: explanation || null,
       meta_status: decision === "adjustment" ? "not_applicable" : "pending"
     }).select("id").single();
     if (insertError && insertError.code !== "23505") return reply(res, 500, { error: "Não foi possível registrar a decisão." });

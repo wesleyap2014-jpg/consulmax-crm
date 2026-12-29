@@ -1,3 +1,4 @@
+import { proposalRevisionKey } from "@/lib/proposalRevisionKey";
 import { useProposalStatuses, ProposalStatusIcon, CommissionPreview } from "@/components/propostas/ProMaxProposalTools";
 import { normalizedName } from "@/components/propostas/ProposalRevision";
 // src/pages/PropostasProMax.tsx
@@ -28,6 +29,7 @@ import {
 
 type SimRow = {
   code: number;
+  promax_revision?: number;
   created_at: string;
   admin_id?: string | null;
   lead_id?: string | null;
@@ -1289,6 +1291,34 @@ export default function PropostasProMax() {
     }
   }
 
+  useEffect(() => {
+    if (!shareSlug || publicPin.length !== 4 || !publicRows.length) return;
+    let active = true, busy = false;
+    const current = proposalRevisionKey(publicRows);
+    async function check() {
+      if (busy) return;
+      busy = true;
+      try {
+        const response = await fetch("/api/propostas-pro-max/public-revision", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slug: shareSlug, pin: publicPin })
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!active || data.revisionKey === current) return;
+        const refreshed = await supabase.rpc("open_proposal_pro_max_share", { p_slug: shareSlug, p_pin: publicPin });
+        if (active && !refreshed.error && refreshed.data?.ok) {
+          setPublicRows((refreshed.data.rows || []) as Proposal[]);
+          setProposalParams({ ...DEFAULT_PARAMS, ...(refreshed.data.params || {}) });
+        }
+      } catch { /* Uma próxima consulta tentará novamente. */ }
+      finally { busy = false; }
+    }
+    const timer = window.setInterval(check, 60000);
+    window.addEventListener("focus", check);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener("focus", check); };
+  }, [shareSlug, publicPin, publicRows]);
+
   async function unlockPublicShare() {
     if (!shareSlug || publicPin.length < 4) return;
 
@@ -1510,12 +1540,12 @@ export default function PropostasProMax() {
                 <ArrowLeft className="mr-2 h-4 w-4" /> Voltar para propostas
               </Button>
               <ProMaxModelosHub proposal={publicActiveProposal} params={proposalParams} allowedModels={publicAllowedModels} />
-              <ProposalDecisionActions key={publicActiveProposal.code} slug={shareSlug} pin={publicPin} code={publicActiveProposal.code} />
+              <ProposalDecisionActions key={proposalRevisionKey([publicActiveProposal])} slug={shareSlug} pin={publicPin} code={publicActiveProposal.code} revisionKey={proposalRevisionKey([publicActiveProposal])} />
             </>
           ) : (
             <>
               <ProMaxModelosHub proposal={publicProposal} params={proposalParams} allowedModels={publicAllowedModels} />
-              <ProposalDecisionActions key={shareSlug} slug={shareSlug} pin={publicPin} />
+              <ProposalDecisionActions key={shareSlug + proposalRevisionKey(publicRows)} slug={shareSlug} pin={publicPin} revisionKey={proposalRevisionKey(publicRows)} />
             </>
           )}
         </div>
@@ -1849,7 +1879,7 @@ export default function PropostasProMax() {
                         />
                       </td>
                       <td className="p-3 font-black" style={{ color: C.navy }}>#{row.code}</td>
-                      <td className="p-3 text-center"><ProposalStatusIcon info={statuses[row.code]}/></td>
+                      <td className="p-3 text-center"><ProposalStatusIcon info={statuses[row.code]} autoOpen={new URLSearchParams(location.search).get("retorno") === "1" && Number(new URLSearchParams(location.search).get("codigo")) === row.code}/></td>
                       <td className="p-3">
                         <div className="font-semibold" style={{ color: C.navy }}>{row.lead_nome || "-"}</div>
                         <div className="text-xs text-slate-500">{row.lead_telefone || "-"}</div>

@@ -2321,7 +2321,7 @@ ${wa}`;
         antecip_parcelas: 0,
       };
 
-      const { data: savedRevision, error } = await supabase.from("sim_simulations").insert(payload).select("code").single();
+      const { data: savedRevision, error } = await revisionState.saveSimulation(payload);
 
       if (error) {
         throw error;

@@ -75,7 +75,7 @@ export function ProposalStatusIcon({ info, autoOpen = false }: { info?: Decision
     </div>,document.body)}
   </>;
 }
-type CommissionRow = { code:number; credito:number|null; segmento:string|null; nome_tabela?:unknown; vendedor_id?:string|null; unidade_id?:string|null; administradora?:string|null };
+type CommissionRow = { code:number; table_id?:unknown; admin_id?:unknown; credito:number|null; segmento:string|null; nome_tabela?:unknown; vendedor_id?:string|null; unidade_id?:string|null; administradora?:string|null };
 type Rule = {id:string;administradora:string;segmento:string;nome_tabela:string;percent_total:number|null;fluxo_percentuais:number[];is_active:boolean};
 const money = (n:number) => n.toLocaleString("pt-BR", {style:"currency",currency:"BRL"});
 const pct = (n:number) => n.toLocaleString("pt-BR", {maximumFractionDigits:6}) + "%";
@@ -94,8 +94,30 @@ export function CommissionPreview({ row, onClose }: { row:CommissionRow; onClose
         ]);
         if (rules.error || tax.error || auth.error) throw new Error("Não foi possível consultar a configuração de comissão.");
         const norm = normalizedName;
-        const rule = (rules.data as Rule[] || []).find(r => norm(r.administradora) === norm(row.administradora)
+        const candidates = (rules.data as Rule[] || []).filter(r => norm(r.administradora) === norm(row.administradora)
           && norm(r.segmento) === norm(row.segmento) && norm(r.nome_tabela) === norm(row.nome_tabela));
+        let rule: Rule | undefined;
+        if (candidates.length === 1) rule = candidates[0];
+        if (candidates.length > 1) {
+          let catalogName = "";
+          if (typeof row.table_id === "string" && row.table_id) {
+            const table = await supabase.from("sim_tables").select("nome_tabela,segmento,admin_id")
+              .eq("id",row.table_id).maybeSingle();
+            if (table.error) throw new Error("Não foi possível consultar a tabela vinculada à simulação.");
+            if (table.data && norm(table.data.segmento) === norm(row.segmento)
+              && (!row.admin_id || table.data.admin_id === row.admin_id)) catalogName = table.data.nome_tabela;
+          }
+          if (catalogName) rule = candidates.find(r => r.nome_tabela.trim() === catalogName.trim());
+          if (!rule && typeof row.admin_id === "string" && row.admin_id) {
+            const catalog = await supabase.from("sim_tables").select("nome_tabela,segmento")
+              .eq("admin_id",row.admin_id).eq("tabela_ativa",true);
+            if (catalog.error) throw new Error("Não foi possível consultar o catálogo da administradora.");
+            const names = new Set((catalog.data || []).filter(t => norm(t.segmento) === norm(row.segmento)
+              && norm(t.nome_tabela) === norm(row.nome_tabela)).map(t => String(t.nome_tabela).trim()));
+            if (names.size === 1) rule = candidates.find(r => r.nome_tabela.trim() === [...names][0]);
+          }
+          if (!rule) throw new Error("Há configurações duplicadas para esta tabela. Confira o cadastro em Tabelas/Comissões.");
+        }
         if (!rule || rule.percent_total == null || !rule.fluxo_percentuais?.length)
           throw new Error("Não há comissão ativa com fluxo configurado para esta tabela e segmento.");
         const query = () => supabase.from("users").select("id,unit_id");

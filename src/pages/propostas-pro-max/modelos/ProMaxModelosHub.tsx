@@ -7,7 +7,7 @@ import {
 } from "./fluxos/alavancagemPatrimonialFlow.ts";
 import { buildAquisicaoFlow } from "./fluxos/aquisicaoFlow";
 import { buildEquityFlow } from "./fluxos/equityFlow";
-import { buildExtratoFlow, onlyNumber } from "./fluxos/extratoFlow";
+import { buildExtratoFlow, onlyNumber, type ExtratoMonthEntry } from "./fluxos/extratoFlow";
 import { buildLancePrimeFlow } from "./fluxos/lancePrimeFlow";
 import { buildPrevidenciaFlow } from "./fluxos/previdenciaFlow";
 
@@ -1409,8 +1409,103 @@ function TechnicalNoViabilityCard({ title = "Projeto sem viabilidade Técnica", 
   );
 }
 
+type FinanceDetail = "credito" | "parcelas";
+
+function FinanceEvolutionDialog({
+  detail, flow, onClose,
+}: {
+  detail: FinanceDetail | null;
+  flow: AlavancagemFinanceiraFlow;
+  onClose: () => void;
+}) {
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const isCredit = detail === "credito";
+  const rows = useMemo(() => {
+    let accumulated = 0;
+    let previousCredit = flow.summary.contractedCredit;
+    return flow.entries
+      .filter((entry: ExtratoMonthEntry) => entry.month <= flow.summary.contemplationMonth)
+      .map((entry: ExtratoMonthEntry) => {
+        const correction = entry.credit - previousCredit;
+        previousCredit = entry.credit;
+        accumulated += entry.installment;
+        return { month: entry.month, credit: entry.credit, correction, installment: entry.installment, accumulated };
+      });
+  }, [flow]);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (detail && !dialog.open) dialog.showModal();
+    if (!detail && dialog.open) dialog.close();
+  }, [detail]);
+
+  const values = rows.map((row) => isCredit ? row.credit : row.installment);
+  const min = isCredit ? Math.min(flow.summary.contractedCredit, ...values) : 0;
+  const max = Math.max(min + 1, ...values);
+  const x = (i: number) => 24 + (i / Math.max(1, values.length - 1)) * 452;
+  const y = (v: number) => 144 - ((v - min) / (max - min)) * 112;
+  const line = values.map((v, i) => x(i) + "," + y(v)).join(" ");
+  return (
+    <dialog ref={dialogRef} onClose={onClose}
+      aria-labelledby="finance-evolution-title"
+      className="m-auto w-[min(620px,92vw)] max-w-none max-h-[85vh] overflow-auto rounded-2xl border border-slate-200 bg-white p-5 text-[#1E293F] shadow-2xl backdrop:bg-slate-900/55">
+      {detail && (
+        <>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold uppercase tracking-widest text-slate-500">Projeção mensal</div>
+              <h3 id="finance-evolution-title" className="mt-1 text-xl font-black">{isCredit ? "Evolução do crédito" : "Parcelas mês a mês"}</h3>
+            </div>
+            <button type="button" className="rounded-lg border px-3 py-2 text-sm font-semibold" onClick={() => dialogRef.current?.close()}>Fechar</button>
+          </div>
+          <p className="mt-2 text-sm text-slate-600">Até a contemplação estimada no mês {flow.summary.contemplationMonth}.</p>
+          {rows.length > 0 && (
+            <div className="my-4 rounded-xl bg-slate-50 p-3">
+              <div className="text-xs font-bold text-slate-500">{isCredit ? "Crédito no último mês" : "Total de parcelas"}</div>
+              <div className="mt-1 text-xl font-black">{brMoney(isCredit ? rows[rows.length - 1].credit : rows[rows.length - 1].accumulated)}</div>
+              <svg viewBox="0 0 500 172" className="mt-2 w-full" role="img" aria-label={isCredit ? "Evolução mensal do crédito corrigido" : "Valor das parcelas por mês"}>
+                <path d="M24 32 H476 M24 88 H476 M24 144 H476" fill="none" stroke="#dce1e8" />
+                {isCredit ? (
+                  <polyline points={line} fill="none" stroke="#79652b" strokeWidth="3" strokeLinejoin="round" />
+                ) : values.map((v, i) => {
+                  const width = Math.min(12, 440 / Math.max(1, values.length));
+                  const center = 24 + ((i + 0.5) / values.length) * 452;
+                  return <rect key={i} x={center - width / 2} y={y(v)} width={width} height={144 - y(v)} rx="2" fill="#a11c27" />;
+                })}
+                <g fontSize="11" fill="#596579">
+                  <text x="24" y="163">Mês {rows[0].month}</text>
+                  <text x="476" y="163" textAnchor="end">Mês {rows[rows.length - 1].month}</text>
+                </g>
+              </svg>
+              {isCredit && <p className="text-xs text-slate-500">Escala vertical ajustada ao intervalo do crédito.</p>}
+            </div>
+          )}
+          <table className="w-full border-collapse text-sm tabular-nums">
+            <thead className="bg-slate-50 text-xs text-slate-500">
+              <tr>
+                <th className="p-2 text-left">Mês</th>
+                <th className="p-2 text-right">{isCredit ? "Crédito" : "Parcela"}</th>
+                <th className="p-2 text-right">{isCredit ? "Correção no mês" : "Acumulado"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.month} className="border-b border-slate-100">
+                  <td className="p-2">{row.month}</td>
+                  <td className="p-2 text-right">{brMoney(isCredit ? row.credit : row.installment)}</td>
+                  <td className="p-2 text-right">{brMoney(isCredit ? row.correction : row.accumulated)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!rows.length && <p className="mt-3 text-sm text-slate-600">Não há parcelas disponíveis nesta projeção.</p>}
+        </>
+      )}
+    </dialog>
+  );
+}
+
 function TraditionalScenarioCard({ scenario, tone }: { scenario: AlavancagemTraditionalScenario; tone: "gold" | "ruby" }) {
-  const color = tone === "gold" ? C.gold : C.ruby;
   const isLanceScenario = scenario.key === "lance_fixo" || String(scenario.key).includes("lance");
   const tirMonthlyRounded = Number.isFinite(scenario.tirMonthly)
     ? Math.round(scenario.tirMonthly * 10000) / 10000
@@ -1418,146 +1513,94 @@ function TraditionalScenarioCard({ scenario, tone }: { scenario: AlavancagemTrad
   if (isLanceScenario && tirMonthlyRounded <= 0) {
     return <TechnicalNoViabilityCard detail="A TIR projetada para a contemplação via lance ficou igual ou inferior a 0,00% a.m." />;
   }
-
+  const accent = tone === "gold" ? "#79652B" : C.ruby;
+  const soft = tone === "gold" ? "#F7F2E2" : "#F9E9EB";
   return (
-    <div className="rounded-xl border bg-white p-5 shadow-sm" style={{ borderColor: `${color}44` }}>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-xs font-black uppercase tracking-[.12em] text-slate-500">{scenario.label}</div>
-          <div className="mt-2 text-2xl font-black" style={{ color }}>{brMoney(scenario.availableCredit)}</div>
-          <p className="mt-2 text-sm leading-relaxed text-slate-600">{scenario.description}</p>
-        </div>
-        <div className="rounded-full bg-slate-100 px-3 py-1 text-xs font-black" style={{ color }}>
-          Contemplação mês {scenario.contemplationMonth}
+    <article className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="rounded-t-2xl border-t-4 px-5 pb-3 pt-4" style={{ borderColor: tone === "gold" ? C.gold : C.ruby }}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xl font-black" style={{ color: C.navy }}>{isLanceScenario ? "Via lance" : "Via sorteio"}</h3>
+          <span className="rounded-full px-3 py-1 text-xs font-bold" style={{ color: accent, background: soft }}>
+            Mês {scenario.contemplationMonth}
+          </span>
         </div>
       </div>
-
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-lg bg-slate-50 p-3">
-          <div className="text-xs font-semibold text-slate-500">Parcelas pagas</div>
-          <div className="font-black" style={{ color: C.navy }}>{brMoney(scenario.installmentsPaid)}</div>
-        </div>
-        <div className="rounded-lg bg-slate-50 p-3">
-          <div className="text-xs font-semibold text-slate-500">% de ganho</div>
-          <div className="font-black" style={{ color }}>{brPercent(scenario.gainRate)}</div>
-        </div>
-        <div className="rounded-lg bg-slate-50 p-3">
-          <div className="text-xs font-semibold text-slate-500">TIR</div>
-          <div className="font-black" style={{ color: C.navy }}>{brPercent(scenario.tirMonthly)} a.m.</div>
-        </div>
-        <div className="rounded-lg bg-slate-50 p-3">
-          <div className="text-xs font-semibold text-slate-500">ROI</div>
-          <div className="font-black" style={{ color: C.navy }}>{brPercent(scenario.saleRoi)}</div>
-        </div>
+      <div className="mx-4 rounded-xl p-4" style={{ background: soft }}>
+        <div className="text-xs font-bold uppercase tracking-wider" style={{ color: accent }}>Ágio estimado na revenda</div>
+        <div className="mt-1 text-3xl font-black tracking-tight md:text-4xl" style={{ color: accent }}>{brMoney(scenario.saleValue)}</div>
+        <div className="mt-1 text-xs" style={{ color: accent }}>{brPercent(scenario.gainRate)} sobre o crédito disponível</div>
       </div>
-
-      <div className="mt-4 rounded-lg p-3 text-sm" style={{ background: "linear-gradient(135deg, rgba(181,165,115,.16), rgba(30,41,63,.05))" }}>
-        <div className="flex justify-between gap-3">
-          <span className="font-semibold text-slate-600">Ganho projetado na venda</span>
-          <strong style={{ color }}>{brMoney(scenario.projectedGain)}</strong>
-        </div>
+      <div className="space-y-2 px-5 py-4 text-sm">
+        <div className="flex justify-between gap-3"><span className="text-slate-600">Crédito disponível</span><strong>{brMoney(scenario.availableCredit)}</strong></div>
+        {scenario.embeddedBid > 0 && <div className="flex justify-between gap-3"><span className="text-slate-600">Lance embutido</span><strong>{brMoney(scenario.embeddedBid)}</strong></div>}
+        {scenario.ownBid > 0 && <div className="flex justify-between gap-3"><span className="text-slate-600">Lance próprio</span><strong>{brMoney(scenario.ownBid)}</strong></div>}
+        <div className="flex justify-between gap-3"><span className="text-slate-600">Parcelas pagas</span><strong>{brMoney(scenario.installmentsPaid)}</strong></div>
       </div>
-    </div>
-  );
-}
-
-function SaleStrategyPanel({ traditional }: { traditional: AlavancagemFinanceiraFlow["traditional"] }) {
-  const items = [
-    { label: "Venda (Sorteio)", value: traditional.saleStrategy.lotterySaleValue, tone: "gold" as const },
-    { label: "Lucro (Sorteio)", value: traditional.saleStrategy.lotteryProfit, tone: "navy" as const },
-    { label: "Venda (Lance)", value: traditional.saleStrategy.bidSaleValue, tone: "ruby" as const },
-    { label: "Lucro (Lance)", value: traditional.saleStrategy.bidProfit, tone: "navy" as const },
-  ];
-
-  return (
-    <section className="overflow-hidden rounded-xl border bg-white shadow-sm">
-      <div className="border-b p-5">
-        <div
-          className="flex w-full items-center justify-center rounded-full px-4 py-3 text-center text-xs font-black uppercase tracking-[.18em] text-white shadow-sm"
-          style={{ background: `linear-gradient(135deg, ${C.navy}, ${C.ruby})` }}
-        >
-          Estratégia de venda do crédito
-        </div>
-        <p className="mx-auto mt-3 max-w-3xl text-center text-sm text-slate-600">
-          A venda projetada usa o percentual configurado em Ágio revenda carta aplicado sobre o crédito disponível em cada estratégia.
-        </p>
-      </div>
-
-      <div className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">
-        {items.map((item) => {
-          const color = item.tone === "ruby" ? C.ruby : item.tone === "gold" ? C.gold : C.navy;
-          return (
-            <div key={item.label} className="rounded-xl border bg-slate-50 p-4 shadow-sm">
-              <div className="text-xs font-black uppercase tracking-[.1em] text-slate-500">{item.label}</div>
-              <div className="mt-2 text-xl font-black" style={{ color }}>{brMoney(item.value)}</div>
+      <div className="border-t border-slate-200 px-5 py-4">
+        <div className="flex items-center gap-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Resultado líquido estimado</div>
+          <details className="relative">
+            <summary className="flex h-6 w-6 cursor-pointer list-none items-center justify-center rounded-full border border-slate-300 text-xs font-bold text-slate-600" aria-label="Explicar resultado líquido estimado">i</summary>
+            <div className="absolute left-0 top-8 z-10 w-64 max-w-[65vw] rounded-lg border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-700 shadow-lg">
+              Calculado através do ágio estimado na revenda, descontando o valor pago em parcelas até a contemplação.
+              {scenario.ownBid > 0 && <p className="mt-2">O lance próprio é informado separadamente e não está descontado neste valor.</p>}
             </div>
-          );
-        })}
+          </details>
+        </div>
+        <div className="mt-1 text-2xl font-black tracking-tight" style={{ color: C.navy }}>{brMoney(scenario.saleProfit)}</div>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-500">
+          <span>ROI <strong className="text-slate-800">{brPercent(scenario.saleRoi)}</strong></span>
+          <span>TIR <strong className="text-slate-800">{brPercent(scenario.tirMonthly)} a.m.</strong></span>
+        </div>
       </div>
-    </section>
+    </article>
   );
 }
 
 function AlavancagemFinanceiraModel({ proposal, params }: ProMaxModelosHubProps) {
   const flow = useMemo(() => buildAlavancagemFinanceiraFlow(proposal, params), [proposal, params]);
-  const { correction, summary, traditional } = flow;
-  const sorteio = traditional.scenarios[0];
-  const lanceFixo = traditional.scenarios[1];
-
+  const [detail, setDetail] = useState<FinanceDetail | null>(null);
+  const { summary, traditional } = flow;
+  const paidInstallments = traditional.scenarios[0].installmentsPaid;
   return (
     <div className="space-y-4">
-      <section className="rounded-xl border bg-white p-5 shadow-sm">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-black uppercase tracking-[.12em]" style={{ color: C.navy }}>
-              <TrendingUp className="h-3.5 w-3.5" /> Alavancagem Financeira
-            </div>
-            <h2 className="mt-3 text-2xl font-black" style={{ color: C.navy }}>
-              Estratégias para ampliar capital com consórcio
-            </h2>
-            <p className="mt-2 max-w-3xl text-sm text-slate-600">
-              Alavancagem tradicional para projetos de prazo maior, com projeções de contemplação por sorteio e lance.
-            </p>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2 lg:min-w-[520px]">
-            <div className="rounded-lg border bg-slate-50 px-4 py-3 text-sm">
-              <div className="text-xs font-bold uppercase tracking-[.08em] text-slate-500">Correção da carta</div>
-              <div className="mt-1 text-xl font-black" style={{ color: C.gold }}>{correction.label} {brPercent(correction.annualRate)}</div>
-              <div className="text-xs text-slate-500">{correction.source} | mês: {brPercent(correction.monthlyRate)}</div>
-            </div>
-            <div className="rounded-lg border bg-slate-50 px-4 py-3 text-sm">
-              <div className="text-xs font-bold uppercase tracking-[.08em] text-slate-500">
-                Ágio revenda carta
-              </div>
-              <div className="mt-1 text-xl font-black" style={{ color: C.ruby }}>
-                {brPercent(traditional.saleRate)}
-              </div>
-              <div className="text-xs text-slate-500">
-                Aplicado sobre o crédito disponível
-              </div>
-            </div>
-          </div>
+      <section className="overflow-hidden rounded-2xl p-6 text-white shadow-sm"
+        style={{ background: "linear-gradient(115deg, #1E293F, #30405A 75%, #542C3A)" }}>
+        <div className="text-xs font-bold uppercase tracking-[.16em]" style={{ color: "#E0CE8C" }}>Consulmax · Propostas Pró Max</div>
+        <h2 className="mt-2 text-2xl font-black tracking-tight md:text-3xl">Alavancagem Financeira</h2>
+        <p className="mt-2 max-w-2xl text-sm text-slate-200">Projeção da evolução da carta e dos possíveis resultados de revenda na contemplação.</p>
+      </section>
+      <section className="grid gap-3 md:grid-cols-3">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Crédito contratado</div>
+          <div className="mt-1 text-xl font-black" style={{ color: C.navy }}>{brMoney(summary.contractedCredit)}</div>
         </div>
+        <button type="button" onClick={() => setDetail("credito")} aria-haspopup="dialog"
+          className="rounded-xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-[#B5A573] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Crédito corrigido</div>
+          <div className="mt-1 text-xl font-black" style={{ color: C.navy }}>{brMoney(summary.creditAtContemplation)}</div>
+          <div className="mt-2 flex items-center gap-1 text-xs font-bold text-[#79652B]"><LineChart className="h-4 w-4" /> Ver evolução do crédito</div>
+        </button>
+        <button type="button" onClick={() => setDetail("parcelas")} aria-haspopup="dialog"
+          className="rounded-xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-[#B5A573] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">Parcelas pagas</div>
+          <div className="mt-1 text-xl font-black" style={{ color: C.navy }}>{brMoney(paidInstallments)}</div>
+          <div className="mt-2 flex items-center gap-1 text-xs font-bold text-[#79652B]"><CalendarDays className="h-4 w-4" /> Ver parcelas mês a mês</div>
+        </button>
       </section>
-
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric label="Crédito contratado" value={brMoney(summary.contractedCredit)} />
-        <Metric label="Crédito na contemplação" value={brMoney(summary.creditAtContemplation)} tone="gold" />
-        <Metric label="Valor investido até a contemplação" value={brMoney(summary.investmentUntilContemplation)} tone="ruby" />
-        <Metric label="Lance embutido" value={brMoney(summary.embeddedBidAtContemplation)} />
-      </section>
-
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-xl font-black" style={{ color: C.navy }}>Cenários de revenda</h3>
+        <span className="text-xs text-slate-500">Contemplação estimada · mês {summary.contemplationMonth}</span>
+      </div>
       <section className="grid gap-4 lg:grid-cols-2">
-        <TraditionalScenarioCard scenario={sorteio} tone="gold" />
-        <TraditionalScenarioCard scenario={lanceFixo} tone="ruby" />
+        <TraditionalScenarioCard scenario={traditional.scenarios[0]} tone="gold" />
+        <TraditionalScenarioCard scenario={traditional.scenarios[1]} tone="ruby" />
       </section>
-
-      <SaleStrategyPanel traditional={traditional} />
+      <p className="text-xs leading-relaxed text-slate-600">A contemplação e a revenda dependem das condições do grupo e do mercado. Os resultados são estimativas e não garantem rentabilidade.</p>
+      <FinanceEvolutionDialog detail={detail} flow={flow} onClose={() => setDetail(null)} />
     </div>
   );
 }
-
 
 function PatrimonialMonthlyChart({ flow, mode }: { flow: AlavancagemPatrimonialFlow; mode: AlavancagemPatrimonialMode }) {
   const [hovered, setHovered] = useState<PatrimonialChartPoint | null>(null);

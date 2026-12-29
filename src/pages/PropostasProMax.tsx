@@ -1540,7 +1540,7 @@ export default function PropostasProMax() {
                 <ArrowLeft className="mr-2 h-4 w-4" /> Voltar para propostas
               </Button>
               <ProMaxModelosHub proposal={publicActiveProposal} params={proposalParams} allowedModels={publicAllowedModels} />
-              <ProposalDecisionActions key={proposalRevisionKey([publicActiveProposal])} slug={shareSlug} pin={publicPin} code={publicActiveProposal.code} revisionKey={proposalRevisionKey([publicActiveProposal])} />
+              <ProposalDecisionActions key={publicActiveProposal.code + ":" + proposalRevisionKey([publicActiveProposal])} slug={shareSlug} pin={publicPin} code={publicActiveProposal.code} revisionKey={proposalRevisionKey([publicActiveProposal])} />
             </>
           ) : (
             <>

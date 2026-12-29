@@ -10,8 +10,79 @@ import AccessRouteGuard from "@/access/AccessRouteGuard";
 import GuidePermissionRuntime from "@/access/GuidePermissionRuntime";
 import GuideInformationRuntime from "@/access/GuideInformationRuntime";
 
+// Títulos das páginas exibidos nas abas do navegador.
+const pageTitles: Record<string, string> = {
+  "/": "Início",
+  "/inicio": "Início",
+  "/perfil": "Meu Perfil",
+  "/meu-site-comercial": "Meu Site Comercial",
+  "/oportunidades": "Oportunidades",
+  "/meus-leads": "Meus Leads",
+  "/meus-parceiros": "Meus Parceiros",
+  "/clientes": "Clientes",
+  "/agenda": "Agenda",
+  "/planejamento": "Sala de Guerra",
+  "/metas-comerciais": "Metas Comerciais",
+  "/meta-renda": "Meta de Renda",
+  "/central-projetos": "Central de Projetos",
+  "/marketing": "Central de Marketing",
+  "/marketing/esteira": "Esteira Criativa",
+  "/procedimentos": "Procedimentos",
+  "/relatorios": "Relatórios",
+  "/whatsapp/atendimento": "WhatsApp",
+  "/whatsapp/campanhas": "Campanhas WhatsApp",
+  "/whatsapp/modelos": "Modelos WhatsApp",
+  "/whatsapp/autorizacoes": "Autorizações WhatsApp",
+  "/estoque-contempladas": "Contempladas",
+  "/radar-ofertas": "Radar de Ofertas",
+  "/central-grupos": "Central de Grupos",
+  "/robos": "Central de Robôs",
+  "/robos/area-restrita-maggi": "Robô Maggi",
+  "/robos/embracon-poc": "Robô Embracon",
+  "/simuladores": "Simuladores",
+  "/simuladores/embracon": "Simulador Embracon",
+  "/simuladores/maggi": "Simulador Maggi",
+  "/simuladores/bb-consorcios": "Simulador Banco do Brasil",
+  "/simuladores/add": "Adicionar Administradora",
+  "/propostas": "Propostas",
+  "/propostas-pro-max": "Propostas Pró Max",
+  "/propostas-pro-max/unificar": "Unificar Propostas Pró Max",
+  "/propostas-cadenciado": "Propostas Cadenciado",
+  "/comissoes": "Comissões",
+  "/registrar-venda": "Registrar Venda",
+  "/carteira": "Carteira de Consórcios",
+  "/seguros": "Seguros",
+  "/fluxo-de-caixa": "Fluxo de Caixa",
+  "/processos": "Processos",
+  "/rh": "RH",
+  "/rh/vagas": "Vagas",
+  "/giro-de-carteira": "Giro de Carteira",
+  "/ranking": "Ranking",
+  "/usuarios": "Usuários",
+  "/usuarios/perfis": "Perfis de Usuários",
+  "/gestao-de-grupos": "Gestão de Grupos",
+  "/tabelas-comissoes": "Tabelas/Comissões",
+  "/parametros": "Parâmetros",
+  "/lgpd": "LGPD",
+  "/links": "Links Úteis",
+};
+
+function getPageTitle(pathname: string) {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (pageTitles[path]) return pageTitles[path];
+  if (path.startsWith("/simuladores/admin/")) return "Administradora";
+  if (path.startsWith("/simuladores/")) return "Simulador";
+  if (path.startsWith("/propostas-pro-max/")) return "Propostas Pró Max";
+  return "Consulmax CRM";
+}
+
 export default function App() {
   const location = useLocation();
+
+  React.useEffect(() => {
+    const title = getPageTitle(location.pathname);
+    document.title = title === "Consulmax CRM" ? title : `${title} | Consulmax CRM`;
+  }, [location.pathname]);
   const isGiroDeCarteira =
     location.pathname === "/giro-de-carteira" ||
     location.pathname === "/giro-de-carteira/";

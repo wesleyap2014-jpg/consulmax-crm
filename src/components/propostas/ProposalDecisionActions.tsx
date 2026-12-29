@@ -10,6 +10,7 @@ export default function ProposalDecisionActions({ slug, pin, code, revisionKey }
   const [result, setResult] = useState<Decision | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [whatsappUrl, setWhatsappUrl] = useState("");
 
   async function submit(decision: Decision) {
     if (busy) return;
@@ -21,11 +22,14 @@ export default function ProposalDecisionActions({ slug, pin, code, revisionKey }
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug, pin, code, decision, revisionKey, reason: decision.startsWith("declined") ? reason : undefined })
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
+      if (!data) throw new Error("Não foi possível registrar seu retorno agora. Tente novamente em instantes.");
       if (!response.ok || !data.ok) throw new Error(data.error || "Não foi possível registrar sua decisão.");
       if (decision === "adjustment") {
-        if (!data.whatsapp_url) throw new Error("WhatsApp do consultor indisponível.");
-        window.location.href = data.whatsapp_url;
+        if (typeof data.whatsapp_url !== "string" || !/^https:\/\/wa\.me\/55\d{10,11}\?text=/.test(data.whatsapp_url))
+          throw new Error("WhatsApp do consultor indisponível.");
+        setWhatsappUrl(data.whatsapp_url);
+        try { window.location.assign(data.whatsapp_url); } catch { /* O link permanece disponível na tela. */ }
         return;
       }
       setResult(decision);
@@ -38,7 +42,13 @@ export default function ProposalDecisionActions({ slug, pin, code, revisionKey }
   const secondary = "rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50";
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-6" aria-label="Decisão sobre a proposta">
-      {step === "done" ? (
+      {whatsappUrl ? (
+        <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-900">
+          <h2 className="text-xl font-black">Ajuste solicitado</h2>
+          <p className="mt-2 text-sm">Seu retorno foi registrado. Continue a conversa com seu consultor pelo WhatsApp.</p>
+          <a href={whatsappUrl} className="mt-4 inline-flex rounded-xl bg-emerald-700 px-4 py-3 text-sm font-bold text-white">Abrir WhatsApp</a>
+        </div>
+      ) : step === "done" ? (
         <div role="status" className={"rounded-xl border p-5 " + (result === "approved" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-slate-50 text-slate-800")}>
           <h2 className="text-xl font-black">{result === "approved" ? "Proposta aprovada!" : "Retorno registrado"}</h2>
           <p className="mt-2 text-sm leading-relaxed">

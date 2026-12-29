@@ -1,6 +1,11 @@
+function proposalRevisionKey(rows: Array<{code:number;promax_revision?:number|null}>) {
+  if (!rows.some(r => Number(r.promax_revision || 0) > 0)) return "0";
+  return [...rows].sort((a,b) => a.code-b.code)
+    .map(r => String(r.code) + ":" + String(r.promax_revision || 0)).join(",");
+}
+
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createClient } from "@supabase/supabase-js";
-import { proposalRevisionKey } from "../../src/lib/proposalRevisionKey";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader("Cache-Control", "no-store");

@@ -542,11 +542,41 @@ export default function OportunidadesPipelineV5() {
     setPartners((partnerRows || []) as Partner[]);
     setVendedores(scopedUsers);
     setOpps(scopedOpps);
-    const proposalIds = Array.from(new Set(scopedOpps.map((op) => op.proposta_id).filter((id): id is string => Boolean(id))));
     const codes = new Map<string, number | null>();
-    for (let i = 0; i < proposalIds.length; i += 100) {
-      const { data } = await supabase.from("sim_simulations").select("id,code").in("id", proposalIds.slice(i, i + 100));
-      for (const row of data || []) codes.set(row.id, row.code ?? null);
+    const byLead = new Map<string, Opp[]>();
+    for (const op of scopedOpps) {
+      byLead.set(op.lead_id, [...(byLead.get(op.lead_id) || []), op]);
+    }
+    for (const list of byLead.values()) {
+      list.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
+    }
+    const leadIds = Array.from(byLead.keys());
+    for (let i = 0; i < leadIds.length; i += 50) {
+      const batch = leadIds.slice(i, i + 50);
+      const start = new Date(Math.min(...batch.flatMap((id) => (byLead.get(id) || []).map((op) => Date.parse(op.created_at))))).toISOString();
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await supabase.from("sim_simulations")
+          .select("id,code,lead_id,created_at")
+          .in("lead_id", batch).gte("created_at", start)
+          .order("created_at", { ascending: false }).order("id", { ascending: false })
+          .range(offset, offset + 999);
+        if (error) { console.warn("Falha ao carregar simulações", error.message); break; }
+        for (const sim of data || []) {
+          const at = Date.parse(sim.created_at);
+          const op = byLead.get(sim.lead_id)?.find((item) => Date.parse(item.created_at) <= at);
+          if (op && !codes.has(op.id)) codes.set(op.id, sim.code ?? null);
+        }
+        if (!data || data.length < 1000) break;
+      }
+    }
+    const explicitIds = Array.from(new Set(scopedOpps.filter((op) => !codes.has(op.id) && op.proposta_id).map((op) => op.proposta_id!)));
+    const explicitCodes = new Map<string, number | null>();
+    for (let i = 0; i < explicitIds.length; i += 100) {
+      const { data } = await supabase.from("sim_simulations").select("id,code").in("id", explicitIds.slice(i, i + 100));
+      for (const row of data || []) explicitCodes.set(row.id, row.code ?? null);
+    }
+    for (const op of scopedOpps) {
+      if (!codes.has(op.id) && op.proposta_id && explicitCodes.has(op.proposta_id)) codes.set(op.id, explicitCodes.get(op.proposta_id) ?? null);
     }
     setProposalCodes(codes);
     const ids = scopedOpps.map((o) => o.id);
@@ -1125,6 +1155,7 @@ export default function OportunidadesPipelineV5() {
                   if (op) moveStage(op, stage);
                 }}
               >
+                <div style={{ paddingBottom: 12 }}>
                 <div style={columnHeader}>
                   <div style={columnTitleWithInfo}>
                     <span>{stageLabels[stage]}</span>
@@ -1138,14 +1169,15 @@ export default function OportunidadesPipelineV5() {
                 <div style={columnTotal}>
                   {fmtBRLCompact(allRows.reduce((a, o) => a + moneyBase(o), 0))}
                 </div>
-                <div style={{ display: "grid", gap: 10 }}>
+                </div>
+                <div style={{ display: "grid", gap: 10, alignSelf: "start" }}>
                   {rows.map((op) => (
                     <OppCard
                       key={op.id}
                       op={op}
                       lead={leadMap.get(op.lead_id)}
                       vendor={vendorMap.get(op.vendedor_id)}
-                      proposalCode={op.proposta_id ? proposalCodes.get(op.proposta_id) : null}
+                      proposalCode={proposalCodes.get(op.id)}
                       onEdit={() => openEdit(op)}
                       onDragStart={(e) =>
                         e.dataTransfer.setData("text/plain", op.id)
@@ -1905,13 +1937,13 @@ function OppCard({
         {op.codigo && <span title="Código da oportunidade" style={{ color: C.slate, fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>{op.codigo}</span>}
       </div>
       <div style={{ display: "grid", gap: 5, fontSize: 12, color: C.slate }}>
-        <div><b>Propostas</b> · {op.proposta_id ? (proposalCode != null ? `#${proposalCode}` : "Vinculada") : "Nenhuma vinculada"}</div>
+        <div><b>Propostas</b> · {proposalCode === undefined ? "Nenhuma encontrada" : proposalCode === null ? "Simulação registrada" : `#${proposalCode}`}</div>
         <div><b>Vendedor</b> · {vendor || "Sem vendedor"}</div>
         <div><b>Origem</b> · {lead?.origem || "Não informada"}</div>
         <div><b>Entrada</b> · {fmtDateBR(op.created_at)} · {opportunityAge(op.created_at)}</div>
       </div>
 
-      <div style={cardMoney}>Valor preenchido · {fmtBRL(moneyBase(op))}</div>
+      <div style={cardMoney}>{fmtBRL(moneyBase(op))}</div>
 
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <span
@@ -1934,21 +1966,22 @@ function OppCard({
       </div>
 
       <div style={cardActions}>
-        <button style={miniBtn} onClick={onEdit}>
+        <button style={miniTextAction} onClick={onEdit}>
           Tratar
         </button>
 
         {whatsapp ? (
           <a
-            style={miniBtnLink}
+            style={{ ...miniTextAction, textDecoration: "none" }}
             href={whatsapp}
+            aria-label="WhatsApp"
             target="_blank"
             rel="noreferrer"
           >
-            Whats
+            WhatsApp
           </a>
         ) : (
-          <span style={{ ...miniBtnLink, ...miniDisabled }}>Whats</span>
+          <span style={{ ...miniTextAction, ...miniDisabled }}>WhatsApp</span>
         )}
 
         <button
@@ -2228,11 +2261,17 @@ const boardStyleV5: React.CSSProperties = {
   zIndex: 1,
   display: "grid",
   gridTemplateColumns: `repeat(${activeStages.length}, minmax(230px, 1fr))`,
-  gap: 12,
+  gridTemplateRows: "auto 1fr auto",
+  columnGap: 12,
+  rowGap: 0,
   overflowX: "auto",
   paddingBottom: 18,
 };
 const columnStyle: React.CSSProperties = {
+  gridRow: "span 3",
+  display: "grid",
+  gridTemplateRows: "subgrid",
+  rowGap: 0,
   background: "rgba(255,255,255,.70)",
   border: "1px solid rgba(255,255,255,.75)",
   borderRadius: 24,
@@ -2339,28 +2378,10 @@ const followUpDivider: React.CSSProperties = {
 };
 const cardActions: React.CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) 38px 38px",
-  gap: 7,
+  gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1.35fr) 32px 32px",
+  gap: 5,
   marginTop: 10,
   alignItems: "stretch",
-};
-const miniBtn: React.CSSProperties = {
-  border: 0,
-  borderRadius: 12,
-  padding: "8px 8px",
-  background: C.navy,
-  color: "white",
-  fontWeight: 800,
-  cursor: "pointer",
-  minWidth: 0,
-};
-const miniBtnLink: React.CSSProperties = {
-  ...miniBtn,
-  textDecoration: "none",
-  textAlign: "center",
-  background: C.ok,
-  display: "grid",
-  placeItems: "center",
 };
 const miniIconBtn: React.CSSProperties = {
   border: "1px solid rgba(30,41,63,.14)",
@@ -2372,6 +2393,13 @@ const miniIconBtn: React.CSSProperties = {
   cursor: "pointer",
   display: "grid",
   placeItems: "center",
+};
+const miniTextAction: React.CSSProperties = {
+  ...miniIconBtn,
+  fontSize: 11,
+  fontWeight: 700,
+  padding: "6px 3px",
+  minHeight: 32,
 };
 const miniIconLink: React.CSSProperties = {
   ...miniIconBtn,

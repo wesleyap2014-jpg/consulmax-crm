@@ -62,6 +62,8 @@ type StageUI =
 type LostDestination = "descartado" | "nutricao";
 type Opp = {
   id: string;
+  codigo?: string | null;
+  next_follow_up_at?: string | null;
   lead_id: string;
   vendedor_id: string;
   owner_id?: string | null;
@@ -288,6 +290,16 @@ const daysBetween = (iso?: string | null) => {
   const b = new Date(`${iso.slice(0, 10)}T00:00:00`).getTime();
   return Math.round((b - a) / 86400000);
 };
+const opportunityAge = (iso?: string | null) => {
+  if (!iso) return "Tempo indisponível";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Tempo indisponível";
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const days = Math.max(0, Math.round((today - start) / 86400000));
+  return days === 0 ? "Hoje" : days === 1 ? "Há 1 dia" : `Há ${days} dias`;
+};
 const fmtDateBR = (iso?: string | null) => {
   if (!iso) return "—";
   const d = new Date(iso.length <= 10 ? `${iso}T00:00:00` : iso);
@@ -403,6 +415,7 @@ export default function OportunidadesPipelineV5() {
   const [opps, setOpps] = useState<Opp[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [proposalCodes, setProposalCodes] = useState<Map<string, number | null>>(new Map());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
@@ -473,7 +486,7 @@ export default function OportunidadesPipelineV5() {
     let oppQ = supabase
       .from("opportunities")
       .select(
-        "id,lead_id,vendedor_id,owner_id,segmento,valor_credito,observacao,score,estagio,expected_close_at,created_at,credito_desejado,parcela_desejada,lance_disponivel,prazo_contemplacao,finalidade_recurso,reuniao_at,reuniao_tipo,reuniao_link,proposta_id,fechamento_previsto_em,documentos_pendentes,lost_reason,lost_details,lost_destination,won_at,lost_at",
+        "id,codigo,next_follow_up_at,lead_id,vendedor_id,owner_id,segmento,valor_credito,observacao,score,estagio,expected_close_at,created_at,credito_desejado,parcela_desejada,lance_disponivel,prazo_contemplacao,finalidade_recurso,reuniao_at,reuniao_tipo,reuniao_link,proposta_id,fechamento_previsto_em,documentos_pendentes,lost_reason,lost_details,lost_destination,won_at,lost_at",
       )
       .order("created_at", { ascending: false });
     if (!matrix)
@@ -529,6 +542,13 @@ export default function OportunidadesPipelineV5() {
     setPartners((partnerRows || []) as Partner[]);
     setVendedores(scopedUsers);
     setOpps(scopedOpps);
+    const proposalIds = Array.from(new Set(scopedOpps.map((op) => op.proposta_id).filter((id): id is string => Boolean(id))));
+    const codes = new Map<string, number | null>();
+    for (let i = 0; i < proposalIds.length; i += 100) {
+      const { data } = await supabase.from("sim_simulations").select("id,code").in("id", proposalIds.slice(i, i + 100));
+      for (const row of data || []) codes.set(row.id, row.code ?? null);
+    }
+    setProposalCodes(codes);
     const ids = scopedOpps.map((o) => o.id);
     if (ids.length) {
       const nres = await supabase
@@ -1125,6 +1145,7 @@ export default function OportunidadesPipelineV5() {
                       op={op}
                       lead={leadMap.get(op.lead_id)}
                       vendor={vendorMap.get(op.vendedor_id)}
+                      proposalCode={op.proposta_id ? proposalCodes.get(op.proposta_id) : null}
                       onEdit={() => openEdit(op)}
                       onDragStart={(e) =>
                         e.dataTransfer.setData("text/plain", op.id)
@@ -1844,6 +1865,7 @@ function OppCard({
   op,
   lead,
   vendor,
+  proposalCode,
   onEdit,
   onDragStart,
   whatsapp,
@@ -1851,13 +1873,18 @@ function OppCard({
   op: Opp;
   lead?: Lead;
   vendor?: string;
+  proposalCode?: number | null;
   onEdit: () => void;
   onDragStart: (e: React.DragEvent<HTMLDivElement>) => void;
   whatsapp: string;
 }) {
   const t = tempLabel(op.score);
-  const u = urgencyLabel(op);
-  const followUpAt = op.expected_close_at || op.fechamento_previsto_em || null;
+  const followUpAt = op.next_follow_up_at || null;
+  const daysToContact = daysBetween(followUpAt);
+  const u = daysToContact === null ? { label: "Sem data", color: C.slate }
+    : daysToContact < 0 ? { label: `${Math.abs(daysToContact)}d atraso`, color: C.danger }
+    : daysToContact === 0 ? { label: "Hoje", color: C.red }
+    : { label: `${daysToContact}d`, color: daysToContact <= 3 ? C.warn : C.ok };
   const phone = storedPhone(lead?.telefone)?.number || "";
   const phoneHref = phone ? `tel:${phone}` : "";
 
@@ -1870,12 +1897,21 @@ function OppCard({
   };
 
   return (
-    <div style={cardStyle} draggable onDragStart={onDragStart}>
-      <strong style={{ color: C.navy, display: "block" }}>
-        {lead?.nome || "Lead não localizado"}
-      </strong>
+    <div style={cardStyle} data-opportunity-id={op.id} draggable onDragStart={onDragStart}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+        <strong style={{ color: C.navy, display: "block", overflowWrap: "anywhere" }}>
+          {lead?.nome || "Lead não localizado"}
+        </strong>
+        {op.codigo && <span title="Código da oportunidade" style={{ color: C.slate, fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>{op.codigo}</span>}
+      </div>
+      <div style={{ display: "grid", gap: 5, fontSize: 12, color: C.slate }}>
+        <div><b>Propostas</b> · {op.proposta_id ? (proposalCode != null ? `#${proposalCode}` : "Vinculada") : "Nenhuma vinculada"}</div>
+        <div><b>Vendedor</b> · {vendor || "Sem vendedor"}</div>
+        <div><b>Origem</b> · {lead?.origem || "Não informada"}</div>
+        <div><b>Entrada</b> · {fmtDateBR(op.created_at)} · {opportunityAge(op.created_at)}</div>
+      </div>
 
-      <div style={cardMoney}>{fmtBRLCompact(moneyBase(op))}</div>
+      <div style={cardMoney}>Valor preenchido · {fmtBRL(moneyBase(op))}</div>
 
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         <span
@@ -1887,7 +1923,7 @@ function OppCard({
       </div>
 
       <div style={followUpLine}>
-        <span>Follow Up: {fmtDateShortBR(followUpAt)}</span>
+        <span>Próximo contato: {fmtDateBR(followUpAt)}</span>
         <span style={followUpDivider}>|</span>
         <span>Dias:</span>
         <span
@@ -1896,8 +1932,6 @@ function OppCard({
           {u.label}
         </span>
       </div>
-
-      <div style={muted}>{vendor || "—"}</div>
 
       <div style={cardActions}>
         <button style={miniBtn} onClick={onEdit}>

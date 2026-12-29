@@ -112,13 +112,6 @@ export function buildAlavancagemFinanceiraFlow(proposal, params) {
   const fixedBidInvested = installmentsPaid + ownBid;
   const lotteryInvested = installmentsPaid;
   const traditionalSaleRate = normalizeFraction(params.alav_agio_pct);
-  const acceleratedPremiumRate = normalizeFraction(params.reforco_pct);
-  const resaleValue = fixedBidInvested * (1 + acceleratedPremiumRate);
-  const premiumValue = Math.max(0, resaleValue - fixedBidInvested);
-  const acceleratedRoi = fixedBidInvested > 0 ? premiumValue / fixedBidInvested : 0;
-  const monthlyReturn = acceleratedRoi > 0
-    ? Math.pow(1 + acceleratedRoi, 1 / Math.max(1, contemplationMonth)) - 1
-    : 0;
   const sorteioSale = saleStrategy(creditAtContemplation, installmentsPaid, lotteryInvested, traditionalSaleRate);
   const lanceSale = saleStrategy(availableAtContemplation, installmentsPaid, fixedBidInvested, traditionalSaleRate);
   const sorteioIrr = scenarioIrr(entries, contemplationMonth, sorteioSale.saleValue, 0);
@@ -173,16 +166,12 @@ export function buildAlavancagemFinanceiraFlow(proposal, params) {
 
   const chart = entries.map((entry) => {
     const accumulatedInstallments = sumInstallmentsUntil(entries, entry.month);
-    const acceleratedInvested = accumulatedInstallments + (entry.month >= contemplationMonth ? ownBid : 0);
-    const acceleratedResaleValue = entry.month >= contemplationMonth ? acceleratedInvested * (1 + acceleratedPremiumRate) : 0;
 
     return {
       month: entry.month,
       installment: entry.installment,
       accumulatedInstallments,
       traditionalInvested: accumulatedInstallments + (entry.month >= contemplationMonth ? ownBid : 0),
-      acceleratedResaleValue,
-      acceleratedResult: Math.max(0, acceleratedResaleValue - acceleratedInvested),
       monthDetail: entry,
       events: eventsByMonth.get(entry.month) || [],
     };
@@ -216,21 +205,6 @@ export function buildAlavancagemFinanceiraFlow(proposal, params) {
         bidSaleValue: lanceFixo.saleValue,
         bidProfit: lanceFixo.saleProfit,
       },
-    },
-    accelerated: {
-      premiumRate: acceleratedPremiumRate,
-      contemplationMonth,
-      installmentsPaid,
-      ownBid,
-      embeddedBid,
-      strategicBid: ownBid + embeddedBid,
-      investedValue: fixedBidInvested,
-      resaleValue,
-      premiumValue,
-      grossResult: premiumValue,
-      roi: acceleratedRoi,
-      monthlyReturn,
-      availableCredit: availableAtContemplation,
     },
     entries,
     events,

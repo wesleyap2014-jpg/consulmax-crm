@@ -174,7 +174,7 @@ function installmentRangeLabel(start: number, end: number) {
   return `Parcelas ${start} a ${end}`;
 }
 
-function ConsortiumSummaryCard({ proposal, flow }: { proposal: ProposalModelRow; flow: ReturnType<typeof buildExtratoFlow> }) {
+function ConsortiumSummaryCard({ proposal, flow, showFooter = true }: { proposal: ProposalModelRow; flow: ReturnType<typeof buildExtratoFlow>; showFooter?: boolean }) {
   const { summary } = flow;
   const monthEntries = flow.entries.filter((entry) => entry.kind === "month");
   const contemplationMonths = Array.from(new Set(
@@ -317,9 +317,11 @@ function ConsortiumSummaryCard({ proposal, flow }: { proposal: ProposalModelRow;
         </div>
       </div>
 
-      <div className="border-t bg-slate-50/70 px-5 py-3 text-[11px] leading-relaxed text-slate-500">
-        Valores consolidados diretamente do Extrato da simulação. A contemplação é uma estimativa e pode ocorrer antes ou depois do período apresentado.
-      </div>
+      {showFooter && (
+        <div className="border-t bg-slate-50/70 px-5 py-3 text-[11px] leading-relaxed text-slate-500">
+          Valores consolidados diretamente do Extrato da simulação. A contemplação é uma estimativa e pode ocorrer antes ou depois do período apresentado.
+        </div>
+      )}
     </section>
   );
 }
@@ -1568,7 +1570,12 @@ function AlavancagemFinanceiraModel({ proposal, params }: ProMaxModelosHubProps)
         style={{ background: "linear-gradient(115deg, #1E293F, #30405A 75%, #542C3A)" }}>
         <div className="text-xs font-bold uppercase tracking-[.16em]" style={{ color: "#E0CE8C" }}>Consulmax · Propostas Pró Max</div>
         <h2 className="mt-2 text-2xl font-black tracking-tight md:text-3xl">Alavancagem Financeira</h2>
-        <p className="mt-2 max-w-2xl text-sm text-slate-200">Projeção da evolução da carta e dos possíveis resultados de revenda na contemplação.</p>
+        <div className="mt-4 max-w-3xl space-y-2 text-sm leading-relaxed text-slate-200">
+          <h3 className="font-bold text-white">Como funciona a Alavancagem Financeira com Consórcio?</h3>
+          <p>Você inicia um consórcio e paga as parcelas mensais até a contemplação. Após ser contemplado, poderá vender sua cota a um dos nossos parceiros investidores, mediante negociação de um ágio.</p>
+          <p>Essa estratégia busca recuperar os valores pagos em parcelas e gerar um ganho adicional sobre o capital investido.</p>
+          <p>Os resultados apresentados a seguir mostram uma estimativa desse ganho nos cenários de contemplação por sorteio e por lance.</p>
+        </div>
       </section>
       <section className="grid gap-3 md:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -1596,7 +1603,6 @@ function AlavancagemFinanceiraModel({ proposal, params }: ProMaxModelosHubProps)
         <TraditionalScenarioCard scenario={traditional.scenarios[0]} tone="gold" />
         <TraditionalScenarioCard scenario={traditional.scenarios[1]} tone="ruby" />
       </section>
-      <p className="text-xs leading-relaxed text-slate-600">A contemplação e a revenda dependem das condições do grupo e do mercado. Os resultados são estimativas e não garantem rentabilidade.</p>
       <FinanceEvolutionDialog detail={detail} flow={flow} onClose={() => setDetail(null)} />
     </div>
   );
@@ -4045,7 +4051,7 @@ export default function ProMaxModelosHub({ proposal, params, allowedModels }: Pr
         })}
       </section>
 
-      <ConsortiumSummaryCard proposal={proposal} flow={consortiumSummaryFlow} />
+      <ConsortiumSummaryCard proposal={proposal} flow={consortiumSummaryFlow} showFooter={activeModel !== "alav_financeira"} />
 
       {activeModel === "extrato" ? (
         <ExtratoModel proposal={proposal} params={params} />

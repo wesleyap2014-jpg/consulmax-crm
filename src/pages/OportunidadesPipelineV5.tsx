@@ -1155,7 +1155,7 @@ export default function OportunidadesPipelineV5() {
                   if (op) moveStage(op, stage);
                 }}
               >
-                <div style={{ paddingBottom: 12 }}>
+                <div style={{ display: "grid", gridRow: "span 3", gridTemplateRows: "subgrid", paddingBottom: 12 }}>
                 <div style={columnHeader}>
                   <div style={columnTitleWithInfo}>
                     <span>{stageLabels[stage]}</span>
@@ -2261,14 +2261,14 @@ const boardStyleV5: React.CSSProperties = {
   zIndex: 1,
   display: "grid",
   gridTemplateColumns: `repeat(${activeStages.length}, minmax(230px, 1fr))`,
-  gridTemplateRows: "auto 1fr auto",
+  gridTemplateRows: "auto auto auto 1fr auto",
   columnGap: 12,
   rowGap: 0,
   overflowX: "auto",
   paddingBottom: 18,
 };
 const columnStyle: React.CSSProperties = {
-  gridRow: "span 3",
+  gridRow: "span 5",
   display: "grid",
   gridTemplateRows: "subgrid",
   rowGap: 0,

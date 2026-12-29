@@ -328,6 +328,8 @@ export default function OportunidadesPipelineV8() {
   }, [activeOppId]);
 
   function resolveOppFromCard(card: HTMLElement) {
+    const id = card.dataset.opportunityId;
+    if (id) return opps.find((op) => op.id === id) || null;
     const leadName = normalizeText(card.querySelector("strong")?.textContent);
     const cardText = normalizeText(card.textContent);
     const candidates = opps.filter((op) => normalizeText(op.leads?.nome) === leadName);
@@ -364,7 +366,7 @@ export default function OportunidadesPipelineV8() {
         fontSize: "12px",
       });
       const date = document.createElement("span");
-      date.textContent = `Follow Up: ${shortDate(op.next_follow_up_at)}`;
+      date.textContent = `Próximo contato: ${shortDate(op.next_follow_up_at)}`;
       const divider = document.createElement("span");
       divider.textContent = "|";
       divider.style.opacity = ".35";

@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import ProMaxModelosHub from "./propostas-pro-max/modelos/ProMaxModelosHub";
+import ProposalDecisionActions from "@/components/propostas/ProposalDecisionActions";
 import {
   ArrowLeft,
   BarChart3,
@@ -729,7 +730,7 @@ export default function PropostasProMax() {
   const [events, setEvents] = useState<ProposalEvent[]>([]);
   const [users, setUsers] = useState<UserDirectoryRow[]>([]);
   const [unitRows, setUnitRows] = useState<UnitDirectoryRow[]>([]);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(() => new URLSearchParams(location.search).get("codigo") || "");
   const [selected, setSelected] = useState<number[]>([]);
   const [page, setPage] = useState(1);
   const [unitFilter, setUnitFilter] = useState("todos");
@@ -1495,9 +1496,13 @@ export default function PropostasProMax() {
                 <ArrowLeft className="mr-2 h-4 w-4" /> Voltar para propostas
               </Button>
               <ProMaxModelosHub proposal={publicActiveProposal} params={proposalParams} allowedModels={publicAllowedModels} />
+              <ProposalDecisionActions key={publicActiveProposal.code} slug={shareSlug} pin={publicPin} code={publicActiveProposal.code} />
             </>
           ) : (
-            <ProMaxModelosHub proposal={publicProposal} params={proposalParams} allowedModels={publicAllowedModels} />
+            <>
+              <ProMaxModelosHub proposal={publicProposal} params={proposalParams} allowedModels={publicAllowedModels} />
+              <ProposalDecisionActions key={shareSlug} slug={shareSlug} pin={publicPin} />
+            </>
           )}
         </div>
       </div>

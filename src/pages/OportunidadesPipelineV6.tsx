@@ -6,8 +6,8 @@ export default function OportunidadesPipelineV6() {
     <div className="opp-pipeline-v6">
       <style>{`
         .opp-pipeline-v6 main > section {
-          display: flex !important;
-          flex-direction: column !important;
+          display: grid !important;
+          grid-template-rows: subgrid !important;
         }
 
         .opp-pipeline-v6 main > section > div:last-child {

@@ -1,3 +1,4 @@
+import { useProposalRevision, RevisionBanner, normalizedName } from "@/components/propostas/ProposalRevision";
 // src/pages/simuladores/BBConsorciosSimulator.tsx
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
@@ -855,6 +856,9 @@ function LeadPicker({ leads, leadInfo, onLeadSelected }: {
 
 export default function BBConsorciosSimulator() {
   const creditoInputRef = useRef<HTMLInputElement | null>(null);
+  const revisionState = useProposalRevision();
+  const { revision, lead: revisionLead } = revisionState;
+  const revisionApplied = useRef(false);
   const [loading, setLoading] = useState(true);
   const [tableMissing, setTableMissing] = useState(false);
   const [userProfile, setUserProfile] = useState<LoggedUserProfile | null>(null);
@@ -973,6 +977,27 @@ export default function BBConsorciosSimulator() {
   const credito = parseMoney(creditoInput);
   const prazo = numberFrom(prazoInput);
   const parcelaContemplacao = numberFrom(parcelaContemplacaoInput);
+  useEffect(() => {
+    if (!revision || loading || !groups.length || revisionApplied.current) return;
+    if (revisionLead) {
+      setLeads(prev => [revisionLead, ...prev.filter(l => l.id !== revisionLead.id)]);
+      setLeadId(revisionLead.id);
+    }
+    const target = groups.find(g => g.id === revision.sim_bb_group_id);
+    if (!target || target.is_active === false) return;
+    const segment = normalizeSegmento(target.segmento) as SegmentoBB;
+    if (segmento !== segment) { setSegmento(segment); return; }
+    if (groupId !== target.id) { setGroupId(target.id); return; }
+    revisionApplied.current = true;
+    setCreditoInput(formatMoneyInput(Number(revision.credito)));
+    setPrazoInput(String(revision.prazo_venda));
+    setParcelaContemplacaoInput(String(revision.parcela_contemplacao || 1));
+    const opt = normalizeConfig(target).lanceOptions.find(o => normalizedName(o.nomeComercial) === normalizedName(revision.modelo_lance));
+    if (opt?.enabled) setLanceKey(opt.key);
+    setLanceLivrePct(formatPercentInput(Number(revision.lance_ofertado_pct)));
+    setUsarEmbutido(Number(revision.lance_embutido_pct) > 0);
+    setLanceEmbutidoPct(formatPercentInput(Number(revision.lance_embutido_pct)));
+  }, [revision, revisionLead, loading, groups, segmento, groupId]);
   const key = JSON.stringify([leadId, segmento, groupId, credito, prazo, parcelaContemplacao,
     lanceKey, lanceLivrePct, usarEmbutido, lanceEmbutidoPct]);
   const result = saved?.key === key ? saved.result : null;
@@ -1074,8 +1099,11 @@ ${wa}`;
 
   const card = "rounded-[24px] border bg-white/80 shadow-sm backdrop-blur";
   if (loading) return <div className="p-6 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="h-5 w-5 animate-spin" /> Carregando simulador BB Consórcios...</div>;
+  if (revisionState.code && (!revision || loading)) return <RevisionBanner code={revisionState.code} error={revisionState.error || "Carregando proposta..."}/>;
+  if (revision && !groups.some(g => g.id === revision.sim_bb_group_id && g.is_active !== false)) return <RevisionBanner code={revisionState.code} error="O grupo original não está disponível para revisão."/>;
   return (
     <div className="space-y-6 p-4 md:p-6">
+      <RevisionBanner code={revisionState.code} error={revisionState.error} savedCode={simCode}/>
       <section
         className="relative overflow-hidden rounded-[24px] border p-4 shadow-sm md:p-5"
         style={{
@@ -1117,7 +1145,7 @@ ${wa}`;
                 <CardContent className="grid gap-4 md:grid-cols-2">
                   <div className="md:col-span-2">
                     <Label>Segmento</Label>
-                    <select className="h-10 w-full rounded-md border px-3" value={segmento} onChange={e => setSegmento(e.target.value as SegmentoBB)}>
+                    <select className="h-10 w-full rounded-md border px-3" value={segmento} disabled={!!revisionState.code} onChange={e => { if (!revisionState.code) setSegmento(e.target.value as SegmentoBB); }}>
                       {segmentos.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
                     </select>
                   </div>

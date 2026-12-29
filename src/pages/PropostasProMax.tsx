@@ -1,3 +1,5 @@
+import { useProposalStatuses, ProposalStatusIcon, CommissionPreview } from "@/components/propostas/ProMaxProposalTools";
+import { normalizedName } from "@/components/propostas/ProposalRevision";
 // src/pages/PropostasProMax.tsx
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -8,6 +10,7 @@ import ProMaxModelosHub from "./propostas-pro-max/modelos/ProMaxModelosHub";
 import ProposalDecisionActions from "@/components/propostas/ProposalDecisionActions";
 import {
   ArrowLeft,
+  Pencil,
   BarChart3,
   Building2,
   ChevronDown,
@@ -393,6 +396,14 @@ function rowIsActive(source: Record<string, unknown>) {
   if ("active" in source) return source.active !== false;
   const status = normalizeText(source.status);
   return !status || status === "ativo" || status === "ativa" || status === "active";
+}
+
+function revisionRoute(admin: string) {
+  const name = normalizedName(admin);
+  if (name.includes("embracon")) return "/simuladores/embracon";
+  if (name.includes("maggi")) return "/simuladores/maggi";
+  if (name.includes("banco do brasil") || name.includes("bb consorcios") || name === "bb") return "/simuladores/bb-consorcios";
+  return "";
 }
 
 function getAdminName(row: Proposal) {
@@ -1116,6 +1127,9 @@ export default function PropostasProMax() {
     [filteredRows, page]
   );
 
+  const { statuses, error: statusError } = useProposalStatuses(paginatedRows.map(row => row.code));
+  const [commissionRow, setCommissionRow] = useState<Proposal | null>(null);
+
   useEffect(() => {
     setPage(1);
   }, [adminFilter, q, segmentFilter, sellerFilter, unitFilter]);
@@ -1798,6 +1812,7 @@ export default function PropostasProMax() {
                   <tr>
                     <th className="w-10 p-3 text-left"></th>
                     <th className="p-3 text-left">Número</th>
+                    <th className="p-3 text-center">Status</th>
                     <th className="p-3 text-left">Lead</th>
                     <th className="p-3 text-left">Segmento</th>
                     <th className="p-3 text-left">Administradora</th>
@@ -1807,6 +1822,8 @@ export default function PropostasProMax() {
                     <th className="p-3 text-left">Tipo de lance</th>
                     <th className="p-3 text-right">Crédito líquido</th>
                     <th className="p-3 text-center">Link</th>
+                    <th className="p-3 text-center">Edição</th>
+                    <th className="p-3 text-center">$</th>
                     <th className="p-3 text-center">PDF</th>
                   </tr>
                 </thead>
@@ -1832,6 +1849,7 @@ export default function PropostasProMax() {
                         />
                       </td>
                       <td className="p-3 font-black" style={{ color: C.navy }}>#{row.code}</td>
+                      <td className="p-3 text-center"><ProposalStatusIcon info={statuses[row.code]}/></td>
                       <td className="p-3">
                         <div className="font-semibold" style={{ color: C.navy }}>{row.lead_nome || "-"}</div>
                         <div className="text-xs text-slate-500">{row.lead_telefone || "-"}</div>
@@ -1875,6 +1893,18 @@ export default function PropostasProMax() {
                         </div>
                       </td>
                       <td className="p-3 text-center" onClick={(event) => event.stopPropagation()}>
+                        <Button type="button" variant="outline" size="sm" className="rounded-lg" title="Revisar proposta" aria-label="Revisar proposta"
+                          disabled={!revisionRoute(getAdminName(row))}
+                          onClick={() => { const route = revisionRoute(getAdminName(row)); if (route) navigate(route + "?revisar=" + row.code); }}>
+                          <Pencil className="h-4 w-4"/>
+                        </Button>
+                      </td>
+                      <td className="p-3 text-center" onClick={(event) => event.stopPropagation()}>
+                        <Button type="button" variant="outline" size="sm" className="rounded-lg" title="Ver comissão" aria-label="Ver comissão" onClick={() => setCommissionRow(row)}>
+                          <Eye className="h-4 w-4"/>
+                        </Button>
+                      </td>
+                      <td className="p-3 text-center" onClick={(event) => event.stopPropagation()}>
                         <Button
                           type="button"
                           variant="outline"
@@ -1890,7 +1920,7 @@ export default function PropostasProMax() {
                   })}
                   {!paginatedRows.length && (
                     <tr>
-                      <td className="p-6 text-center text-sm text-slate-500" colSpan={12}>
+                      <td className="p-6 text-center text-sm text-slate-500" colSpan={15}>
                         Nenhuma proposta encontrada para os filtros selecionados.
                       </td>
                     </tr>
@@ -1911,6 +1941,8 @@ export default function PropostasProMax() {
           </p>
         </section>
 
+        {statusError && <p role="status" className="text-sm text-amber-700">{statusError}</p>}
+        {commissionRow && <CommissionPreview row={commissionRow} onClose={() => setCommissionRow(null)}/>}
         {shareRows.length > 0 && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
             <section className="w-full max-w-2xl overflow-hidden rounded-xl border bg-white shadow-2xl">

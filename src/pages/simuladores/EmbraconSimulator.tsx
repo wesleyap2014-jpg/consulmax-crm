@@ -1,3 +1,4 @@
+import { useProposalRevision, RevisionBanner, normalizedName } from "@/components/propostas/ProposalRevision";
 // src/pages/simuladores/EmbraconSimulator.tsx
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
@@ -693,6 +694,9 @@ function allowedLanceTipos(tabela?: SimTable | null): LanceTipo[] {
 
 /* ========================= Página ======================== */
 export default function EmbraconPage() {
+  const revisionState = useProposalRevision();
+  const { revision, lead: revisionLead } = revisionState;
+  const revisionApplied = useRef(false);
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const setup = searchParams.get("setup") === "1";
@@ -737,6 +741,37 @@ export default function EmbraconPage() {
     codigo: number;
     calculo: ReturnType<typeof calcularSimulacao>;
   } | null>(null);
+  useEffect(() => {
+    if (!revision || !admins.length || !tables.length || revisionApplied.current) return;
+    revisionApplied.current = true;
+    setActiveAdminId(revision.admin_id);
+    setSegmento(revision.segmento);
+    setNomeTabela(revision.nome_tabela);
+    setTabelaId(revision.table_id || "");
+    setGrupo(revision.grupo || "");
+    setCredito(Number(revision.credito));
+    setPrazoVenda(Number(revision.prazo_venda));
+    if (["Parcela Cheia","Reduzida 25%","Reduzida 50%"].includes(revision.forma_contratacao)) setForma(revision.forma_contratacao as FormaContratacao);
+    setSeguroPrest(!!revision.seguro_prestamista);
+    const model = normalizedName(revision.modelo_lance);
+    setLanceTipo(model.includes("50%") ? "fixo_50" : model.includes("25%") ? "fixo_25" : model.includes("sorteio") ? "sorteio" : "livre");
+    setLanceOfertPct(Number(revision.lance_ofertado_pct) || 0);
+    setEmbutidoAtivo(Number(revision.lance_embutido_pct) > 0);
+    setModoEmbutido("percentual");
+    setPercentualEmbutido(Number(revision.lance_embutido_pct) || 0);
+    setParcContemplacao(Number(revision.parcela_contemplacao) || 1);
+    setLanceOfertParcelas(Number(revision.lance_ofertado_parcelas) || 0);
+    setPrazoOriginalGrupo(Number(revision.prazo_original_grupo) || 0);
+    setTrocaChaves(!!revision.troca_chaves_ativo);
+    setValorAvaliacaoVeiculo(Number(revision.troca_chaves_valor_avaliacao) || 0);
+    setFgtsAtivo(!!revision.fgts_ativo);
+    setValorFgts(Number(revision.fgts_valor) || 0);
+  }, [revision, admins, tables]);
+  useEffect(() => {
+    if (!revisionLead) return;
+    setLeads(prev => [revisionLead, ...prev.filter(l => l.id !== revisionLead.id)]);
+    setLeadId(revisionLead.id);
+  }, [revisionLead]);
   const [erroSalvamento, setErroSalvamento] = useState<{ assinatura: string; mensagem: string } | null>(null);
   const [salvando, setSalvando] = useState(false);
   const salvandoRef = useRef(false);
@@ -1189,6 +1224,7 @@ ${wa}`;
     }
   }
 
+  if (revisionState.code && !revision) return <RevisionBanner code={revisionState.code} error={revisionState.error || "Carregando proposta..."}/>;
   if (loading) {
     return (
       <div className="flex items-center gap-2 p-6">
@@ -1201,6 +1237,7 @@ ${wa}`;
 
   return (
     <div className="space-y-6 p-4 md:p-6">
+      <RevisionBanner code={revisionState.code} error={revisionState.error} savedCode={simCode}/>
       <section
         className="relative overflow-hidden rounded-[24px] border p-4 shadow-sm md:p-5"
         style={{
@@ -1274,7 +1311,9 @@ ${wa}`;
                             <button
                               key={seg}
                               type="button"
+                              disabled={!!revisionState.code}
                               onClick={() => {
+                                if (revisionState.code) return;
                                 setSegmento(seg);
                                 setNomeTabela("");
                                 setTabelaId("");

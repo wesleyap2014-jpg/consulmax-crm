@@ -1,5 +1,6 @@
+import { useProposalRevision, RevisionBanner, normalizedName } from "@/components/propostas/ProposalRevision";
 // src/pages/simuladores/MaggiSimulator.tsx
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Popover, PopoverButton, PopoverContent } from "@/components/ui/popover";
 import { supabase } from "@/lib/supabaseClient";
 
@@ -1811,6 +1812,10 @@ function ConfigGroupsOverlay({
 }
 
 export default function MaggiSimulator() {
+  const revisionState = useProposalRevision();
+  const { revision, lead: revisionLead } = revisionState;
+  const revisionApplied = useRef(false);
+  const [revisionSavedCode, setRevisionSavedCode] = useState<number|null>(null);
   const [segmento, setSegmento] = useState<SegmentoMaggi>("automoveis");
   const [groups, setGroups] = useState<MaggiGroup[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(true);
@@ -2085,6 +2090,28 @@ export default function MaggiSimulator() {
     }
   }, [activeLanceOptions, lanceKey]);
 
+  useEffect(() => {
+    if (!revision || !groups.length || revisionApplied.current) return;
+    if (revisionLead) {
+      setLeads(prev => [revisionLead, ...prev.filter(l => l.id !== revisionLead.id)]);
+      setSelectedLeadId(revisionLead.id);
+    }
+    const target = groups.find(g => String(g.grupo) === String(revision.grupo));
+    if (!target || target.is_active === false) return;
+    if (segmento !== target.segmento) { setSegmento(target.segmento); return; }
+    if (selectedGroupId !== target.id) { setSelectedGroupId(target.id); return; }
+    revisionApplied.current = true;
+    const cfg = normalizeConfig(target);
+    const rule = cfg.prazoRules.find(r => Number(r.prazo) === Number(revision.prazo_venda));
+    if (rule) setPrazoRuleId(rule.id);
+    const opt = cfg.lanceOptions.find(o => normalizedName(o.nomeComercial) === normalizedName(revision.modelo_lance));
+    if (opt?.enabled) setLanceKey(opt.key);
+    setCredito(Number(revision.credito));
+    setLanceLivrePctInput(formatPercentInput(Number(revision.lance_ofertado_pct)));
+    setUsarEmbutido(Number(revision.lance_embutido_pct) > 0);
+    setLanceEmbutidoPctInput(formatPercentInput(Number(revision.lance_embutido_pct)));
+    setParcelaContemplacao(Number(revision.parcela_contemplacao) || 1);
+  }, [revision, revisionLead, groups, segmento, selectedGroupId]);
   const { result, error: calcError } = useMemo(() => {
     if (!selectedLead) return { result: null, error: null };
     return calcMaggi({
@@ -2294,12 +2321,13 @@ ${wa}`;
         antecip_parcelas: 0,
       };
 
-      const { error } = await supabase.from("sim_simulations").insert(payload);
+      const { data: savedRevision, error } = await supabase.from("sim_simulations").insert(payload).select("code").single();
 
       if (error) {
         throw error;
       }
 
+      if (revisionState.code && savedRevision?.code) setRevisionSavedCode(Number(savedRevision.code));
       alert("Simulação salva com sucesso!");
     } catch (err: any) {
       alert(
@@ -2312,8 +2340,11 @@ ${wa}`;
     }
   }
 
+  if (revisionState.code && (!revision || loadingGroups)) return <RevisionBanner code={revisionState.code} error={revisionState.error || "Carregando proposta..."}/>;
+  if (revision && !groups.some(g => String(g.grupo) === String(revision.grupo) && g.is_active !== false)) return <RevisionBanner code={revisionState.code} error="O grupo original não está disponível para revisão."/>;
   return (
     <div className="p-4 md:p-6 space-y-6">
+      <RevisionBanner code={revisionState.code} error={revisionState.error} savedCode={revisionSavedCode}/>
       <section
         className="relative overflow-hidden rounded-[28px] border p-6 shadow-sm md:p-8"
         style={{
@@ -2453,7 +2484,7 @@ ${wa}`;
                 <button
                   key={item.key}
                   type="button"
-                  onClick={() => setSegmento(item.key)}
+                  onClick={() => { if (!revisionState.code) setSegmento(item.key); }}
                   className="flex h-24 flex-col items-center justify-center gap-2 rounded-2xl border transition hover:-translate-y-0.5"
                   style={{
                     borderColor: active ? C.ruby : "rgba(161,28,39,.55)",

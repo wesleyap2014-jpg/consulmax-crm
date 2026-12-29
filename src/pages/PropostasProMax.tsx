@@ -90,7 +90,6 @@ type ModelKey = "extrato" | "aquisicao" | "previdencia" | "alav_financeira" | "a
 type ShareModelKey =
   | ModelKey
   | "alav_financeira_tradicional"
-  | "alav_financeira_acelerada"
   | "alav_patrimonial_tradicional"
   | "alav_patrimonial_otimizada"
   | "equity_direto"
@@ -247,7 +246,6 @@ const SHARE_MODEL_KEYS = new Set<ShareModelKey>([
   "previdencia",
   "alav_financeira",
   "alav_financeira_tradicional",
-  "alav_financeira_acelerada",
   "alav_patrimonial",
   "alav_patrimonial_tradicional",
   "alav_patrimonial_otimizada",
@@ -1168,7 +1166,7 @@ export default function PropostasProMax() {
       }
 
       if (model === "alav_financeira") {
-        return [...prev, "alav_financeira", "alav_financeira_tradicional", "alav_financeira_acelerada"];
+        return [...prev, "alav_financeira", "alav_financeira_tradicional"];
       }
 
       if (model === "alav_patrimonial") {
@@ -1191,8 +1189,7 @@ export default function PropostasProMax() {
         "previdencia",
         "alav_financeira",
         "alav_financeira_tradicional",
-        "alav_financeira_acelerada",
-        "alav_patrimonial",
+              "alav_patrimonial",
         "alav_patrimonial_tradicional",
         "alav_patrimonial_otimizada",
         "equity",
@@ -2019,27 +2016,6 @@ export default function PropostasProMax() {
                             />
                             {option.label}
                           </label>
-
-                          {option.key === "alav_financeira" && checked ? (
-                            <div className="ml-6 grid gap-1 rounded-lg bg-slate-50 p-2 text-xs font-semibold text-slate-600">
-                              <label className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={shareModels.includes("alav_financeira_tradicional")}
-                                  onChange={() => toggleShareSubModel("alav_financeira_tradicional", "alav_financeira")}
-                                />
-                                Tradicional
-                              </label>
-                              <label className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={shareModels.includes("alav_financeira_acelerada")}
-                                  onChange={() => toggleShareSubModel("alav_financeira_acelerada", "alav_financeira")}
-                                />
-                                Acelerada
-                              </label>
-                            </div>
-                          ) : null}
 
                           {option.key === "alav_patrimonial" && checked ? (
                             <div className="ml-6 grid gap-1 rounded-lg bg-slate-50 p-2 text-xs font-semibold text-slate-600">

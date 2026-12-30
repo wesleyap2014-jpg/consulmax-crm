@@ -48,9 +48,10 @@ function dateCell(v: unknown) {
 export function parseJobsRows(data: unknown, expectedCount: number) {
   if (!Array.isArray(data) || !Number.isInteger(expectedCount) || expectedCount <= 0 || data.length !== expectedCount)
     validationError("Exportação BBC+ incompleta: quantidade de registros divergente do portal.", "CONTAGEM_DIVERGENTE", "portal=" + expectedCount + " xlsx=" + (Array.isArray(data) ? data.length : "não-array"));
-  const seen = new Set<string>();
+  const seen = new Map<string, unknown[]>();
+  let identicalDuplicates = 0;
   const siglas = new Set<Sigla>();
-  const rows = data.map((r: unknown[], index: number) => {
+  const rows = data.flatMap((r: unknown[], index: number) => {
     if (!Array.isArray(r) || r.length !== 15) validationError("Linha BBC+ inválida: " + (index + 2), "LINHA_INVALIDA", "colunas=" + (Array.isArray(r) ? r.length : "não-array"));
     const sigla = String(r[3]).trim() as Sigla;
     if (!Object.prototype.hasOwnProperty.call(SEGMENTS, sigla)) validationError("Segmento BBC+ desconhecido.", "SEGMENTO_DESCONHECIDO");
@@ -63,9 +64,19 @@ export function parseJobsRows(data: unknown, expectedCount: number) {
     const hint = bemRef.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
     const lanceFixoPcts = Array.from(new Set(Array.from(hint.matchAll(/\bFIXO\s*(\d+(?:[,.]\d+)?)\b/g), m => Number(m[1].replace(",", "."))).filter(n=>n>0&&n<=100)));
     const key = [sigla, grupo, bem, prazo, r[6], r[7], r[8], r[9], r[10]].join(":");
-    if (seen.has(key)) validationError("Registro BBC+ duplicado.", "DUPLICADO");
-    seen.add(key);
-    return {
+    const previous = seen.get(key);
+    if (previous) {
+      // The raw XLSX count was already reconciled against the portal. Drop only
+      // an exact repeat of all 15 cells; keep the entire snapshot fail-closed
+      // for collisions where any field differs, including fields outside key.
+      if (r.every((value,i) => Object.is(value, previous[i]))) {
+        identicalDuplicates++;
+        return [];
+      }
+      validationError("Registro BBC+ duplicado com dados divergentes.", "DUPLICADO_DIVERGENTE");
+    }
+    seen.set(key,r);
+    return [{
       grupo, segmento: SEGMENTS[sigla] as Segment, prazo,
       vagas: integerCell(r[2], "vagas"), bem, bemRef, portalSegment: sigla,
       taxaAdmPct: numberCell(r[6], "taxa administrativa", 0, 100) / 100,
@@ -78,11 +89,13 @@ export function parseJobsRows(data: unknown, expectedCount: number) {
       parcelaFutura: numberCell(r[14], "parcela futura", 0.01),
       pageIndex: 0, venda: null, lanceFixoPcts,
       permiteLanceEmbutido: /\bEMBUTIDO\b/.test(hint), lanceHint: bemRef,
-    };
+    }];
   });
   // Fail closed rather than infer disappearance from a missing entire category.
   if (Object.keys(SEGMENTS).some(s => !siglas.has(s as Sigla)))
     validationError("Exportação BBC+ sem todos os sete segmentos esperados.", "SEGMENTO_AUSENTE", "categorias_presentes=" + siglas.size + " categorias_esperadas=" + Object.keys(SEGMENTS).length);
+  if (identicalDuplicates > 0)
+    console.log("[bb-jobs] duplicatas_identicas_ignoradas="+identicalDuplicates+" registros_unicos="+rows.length);
   return rows;
 }
 export type JobsRow = ReturnType<typeof parseJobsRows>[number];
@@ -282,22 +295,6 @@ export async function readJobsExport(page: Page) {
       validationError("Excel BBC+ não pôde ser lido.", rule);
     }
     console.log("[bb-jobs] contagem portal="+expectedCount+" xlsx="+(Array.isArray(data)?data.length:"não-array"));
-    if (Array.isArray(data) && data.length === expectedCount) {
-      const known = new Map<string, unknown[]>();
-      let identical=0, conflicting=0;
-      const columns=["grupo","prazo","vagas","segmento","bem","bem_ref","taxa_adm","fundo_reserva","seguro","credito","parcela","assembleia","vencimento","min_contemplacao","parcela_futura"];
-      const differences=new Set<string>();
-      for (const r of data) {
-        if(!Array.isArray(r)||r.length!==15)continue;
-        const key=[String(r[3]).trim(),String(r[0]).padStart(6,"0"),String(r[4]).padStart(5,"0"),r[1],r[6],r[7],r[8],r[9],r[10]].join(":");
-        const prior=known.get(key);
-        if (!prior) { known.set(key,r); continue; }
-        const diff=columns.filter((_,i)=>!Object.is(prior[i],r[i]));
-        if(diff.length===0) identical++;
-        else { conflicting++; diff.forEach(c=>differences.add(c)); }
-      }
-      console.log("[bb-jobs] colisoes_identicas="+identical+" colisoes_divergentes="+conflicting+" campos_divergentes="+[...differences].sort().join(","));
-    }
     const rows=parseJobsRows(data,expectedCount);
     console.log("[bb-jobs] Excel validado: "+rows.length+" registros.");
     return rows;

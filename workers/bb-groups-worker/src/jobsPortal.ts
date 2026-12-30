@@ -14,15 +14,26 @@ function required(name: string) {
   return value;
 }
 
+// Diagnostic codes contain only fixed labels and aggregate counts, never worksheet values.
+class JobsValidationError extends Error {
+  constructor(message: string, readonly code: string, readonly safeDetail?: string) {
+    super(message);
+    this.name = "JobsValidationError";
+  }
+}
+function validationError(message: string, code: string, safeDetail?: string): never {
+  throw new JobsValidationError(message, code, safeDetail);
+}
+
 function numberCell(v: unknown, label: string, min = 0, max = Number.MAX_SAFE_INTEGER) {
   if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max)
-    throw new Error("Valor inválido no Excel BBC+: " + label);
+    validationError("Valor inválido no Excel BBC+: " + label, "NUMERO_INVALIDO", "campo=" + label + " tipo=" + (v === null ? "null" : typeof v));
   return v;
 }
 
 function integerCell(v: unknown, label: string, min = 0, max = 99999999) {
   const n = numberCell(v, label, min, max);
-  if (!Number.isInteger(n)) throw new Error("Inteiro esperado: " + label);
+  if (!Number.isInteger(n)) validationError("Inteiro esperado: " + label, "INTEIRO_INVALIDO", "campo=" + label);
   return n;
 }
 
@@ -36,25 +47,36 @@ function dateCell(v: unknown) {
 
 export function parseJobsRows(data: unknown, expectedCount: number) {
   if (!Array.isArray(data) || !Number.isInteger(expectedCount) || expectedCount <= 0 || data.length !== expectedCount)
-    throw new Error("Exportação BBC+ incompleta: quantidade de registros divergente do portal.");
-  const seen = new Set<string>();
+    validationError("Exportação BBC+ incompleta: quantidade de registros divergente do portal.", "CONTAGEM_DIVERGENTE", "portal=" + expectedCount + " xlsx=" + (Array.isArray(data) ? data.length : "não-array"));
+  const seen = new Map<string, unknown[]>();
+  let identicalDuplicates = 0;
   const siglas = new Set<Sigla>();
-  const rows = data.map((r: unknown[], index: number) => {
-    if (!Array.isArray(r) || r.length !== 15) throw new Error("Linha BBC+ inválida: " + (index + 2));
+  const rows = data.flatMap((r: unknown[], index: number) => {
+    if (!Array.isArray(r) || r.length !== 15) validationError("Linha BBC+ inválida: " + (index + 2), "LINHA_INVALIDA", "colunas=" + (Array.isArray(r) ? r.length : "não-array"));
     const sigla = String(r[3]).trim() as Sigla;
-    if (!Object.prototype.hasOwnProperty.call(SEGMENTS, sigla)) throw new Error("Segmento BBC+ desconhecido: " + sigla);
+    if (!Object.prototype.hasOwnProperty.call(SEGMENTS, sigla)) validationError("Segmento BBC+ desconhecido.", "SEGMENTO_DESCONHECIDO");
     siglas.add(sigla);
     const grupo = String(integerCell(r[0], "grupo", 0, 999999)).padStart(6, "0");
     const bem = String(integerCell(r[4], "bem", 1)).padStart(5, "0");
     const prazo = integerCell(r[1], "prazo", 1, 1000);
     const bemRef = String(r[5] ?? "").trim();
-    if (!bemRef) throw new Error("Bem de referência ausente");
+    if (!bemRef) validationError("Bem de referência ausente", "BEM_REF_AUSENTE");
     const hint = bemRef.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
     const lanceFixoPcts = Array.from(new Set(Array.from(hint.matchAll(/\bFIXO\s*(\d+(?:[,.]\d+)?)\b/g), m => Number(m[1].replace(",", "."))).filter(n=>n>0&&n<=100)));
     const key = [sigla, grupo, bem, prazo, r[6], r[7], r[8], r[9], r[10]].join(":");
-    if (seen.has(key)) throw new Error("Registro BBC+ duplicado: " + grupo + "/" + bem);
-    seen.add(key);
-    return {
+    const previous = seen.get(key);
+    if (previous) {
+      // The raw XLSX count was already reconciled against the portal. Drop only
+      // an exact repeat of all 15 cells; keep the entire snapshot fail-closed
+      // for collisions where any field differs, including fields outside key.
+      if (r.every((value,i) => Object.is(value, previous[i]))) {
+        identicalDuplicates++;
+        return [];
+      }
+      validationError("Registro BBC+ duplicado com dados divergentes.", "DUPLICADO_DIVERGENTE");
+    }
+    seen.set(key,r);
+    return [{
       grupo, segmento: SEGMENTS[sigla] as Segment, prazo,
       vagas: integerCell(r[2], "vagas"), bem, bemRef, portalSegment: sigla,
       taxaAdmPct: numberCell(r[6], "taxa administrativa", 0, 100) / 100,
@@ -67,11 +89,13 @@ export function parseJobsRows(data: unknown, expectedCount: number) {
       parcelaFutura: numberCell(r[14], "parcela futura", 0.01),
       pageIndex: 0, venda: null, lanceFixoPcts,
       permiteLanceEmbutido: /\bEMBUTIDO\b/.test(hint), lanceHint: bemRef,
-    };
+    }];
   });
   // Fail closed rather than infer disappearance from a missing entire category.
   if (Object.keys(SEGMENTS).some(s => !siglas.has(s as Sigla)))
-    throw new Error("Exportação BBC+ sem todos os sete segmentos esperados.");
+    validationError("Exportação BBC+ sem todos os sete segmentos esperados.", "SEGMENTO_AUSENTE", "categorias_presentes=" + siglas.size + " categorias_esperadas=" + Object.keys(SEGMENTS).length);
+  if (identicalDuplicates > 0)
+    console.log("[bb-jobs] duplicatas_identicas_ignoradas="+identicalDuplicates+" registros_unicos="+rows.length);
   return rows;
 }
 export type JobsRow = ReturnType<typeof parseJobsRows>[number];
@@ -134,6 +158,9 @@ export async function jobsStage<T>(stage:JobsStage,fn:()=>Promise<T>):Promise<T>
     return result;
   }catch(error){
     const reason=jobsFailureReason(error);
+    if(stage==="validar_excel" && error instanceof JobsValidationError){
+      console.log("[bb-jobs] validacao="+error.code+(error.safeDetail ? " "+error.safeDetail : ""));
+    }
     console.log("[bb-jobs] etapa="+stage+" status=falha causa="+reason+" ms="+(Date.now()-start));
     throw new Error("BBC_STAGE:"+stage+": "+reason);
   }
@@ -253,7 +280,21 @@ export async function readJobsExport(page: Page) {
     return downloaded;
   });
   return jobsStage("validar_excel",async()=>{
-    const data=JSON.parse(execFileSync("python3",["scripts/read-jobs-xlsx.py",file],{encoding:"utf8",maxBuffer:8*1024*1024}));
+    let data: unknown;
+    try {
+      data=JSON.parse(execFileSync("python3",["scripts/read-jobs-xlsx.py",file],{encoding:"utf8",maxBuffer:8*1024*1024,stdio:["ignore","pipe","pipe"]}));
+    } catch (error) {
+      const stderr=String((error as {stderr?:unknown})?.stderr ?? "");
+      const rule = stderr.includes("Cabeçalho BBC+ incompatível") ? "CABECALHO_INCOMPATIVEL"
+        : stderr.includes("Coluna inesperada na exportação") ? "COLUNA_INESPERADA"
+        : stderr.includes("Fórmula inesperada na exportação") ? "FORMULA_INESPERADA"
+        : stderr.includes("Referência de célula inválida") ? "REFERENCIA_INVALIDA"
+        : stderr.includes("Tipo de célula inesperado:") ? "TIPO_CELULA_INESPERADO"
+        : stderr.includes("Arquivo Excel excede o limite de segurança") ? "LIMITE_SEGURANCA"
+        : "LEITURA_XLSX";
+      validationError("Excel BBC+ não pôde ser lido.", rule);
+    }
+    console.log("[bb-jobs] contagem portal="+expectedCount+" xlsx="+(Array.isArray(data)?data.length:"não-array"));
     const rows=parseJobsRows(data,expectedCount);
     console.log("[bb-jobs] Excel validado: "+rows.length+" registros.");
     return rows;

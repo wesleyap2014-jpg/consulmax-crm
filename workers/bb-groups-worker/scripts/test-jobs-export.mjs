@@ -16,7 +16,18 @@ assert.equal(rows[6].segmento,"imoveis");
 assert.equal(bbGroupIdentityKey(rows[0]),"bb:auto_ipca:provisorio:venda-padrao:prazo-100:adm-0.22320000:fr-0.03000000:seguro-0.00000000");
 assert.throws(()=>parseJobsRows(fixture,8),/incompleta/);
 assert.throws(()=>parseJobsRows(fixture.slice(1),6),/segmentos/);
-assert.throws(()=>parseJobsRows([...fixture,fixture[0]],8),/duplicado/);
+// A byte-for-byte-equivalent row may repeat in a complete export.
+assert.deepEqual(parseJobsRows([...fixture,[...fixture[0]]],8),rows);
+// The original raw count must still match the portal, before deduplication.
+assert.throws(()=>parseJobsRows([...fixture,fixture[0]],7),/incompleta/);
+// Collision with different omitted fields is not an exact duplicate.
+for (const [col,value] of [[2,9039],[5,"LANCE LIVRE"],[11,46385],[12,46367],[13,51],[14,401]]) {
+  const conflicting=[...fixture[0]]; conflicting[col]=value;
+  assert.throws(()=>parseJobsRows([...fixture,conflicting],8),/duplicado com dados divergentes/);
+}
+// Duplicate rows must not disguise absent categories or an invalid unique row.
+assert.throws(()=>parseJobsRows([...fixture.slice(1),fixture[1]],7),/segmentos/);
+assert.throws(()=>parseJobsRows([...fixture,[...fixture[0]],fixture[1].map((v,i)=>i===9?0:v)],9),/Valor inválido/);
 assert.equal(parseJobsRows(fixture.map(r=>r.map((v,i)=>i===5?"LANCE LIVRE":v)),7)[0].permiteLanceEmbutido,false);
 console.log("BBC+ parser: validações aprovadas");
 
@@ -109,12 +120,11 @@ await assert.rejects(()=>openJobsSalesPage({...tablePage,url:()=>"https://exampl
 await assert.rejects(()=>openJobsSalesPage({...tablePage,url:()=>portal.href,getByRole:()=>({first:()=>({waitFor:async()=>{},getAttribute:async()=>"/cartas?adm=OTHER"})})},portal.hostname),/Destino inesperado/);
 console.log("BBC+: navegação pelo link real e validação de origem e administradora aprovadas.");
 
-
-// Diagnostics must preserve fail-closed validation and never expose cell values.
+// All diagnostic labels must preserve rejection of invalid data without logging worksheet values.
 const diagnosticCases = [
   [fixture,8,"CONTAGEM_DIVERGENTE","portal=8 xlsx=7"],
   [fixture.slice(1),6,"SEGMENTO_AUSENTE","categorias_presentes=6 categorias_esperadas=7"],
-  [[...fixture,fixture[0]],8,"DUPLICADO",""],
+  [[...fixture,fixture[0].map((v,i)=>i===5?"SECRET_COLLISION":v)],8,"DUPLICADO_DIVERGENTE",""],
   [fixture.map((r,i)=>i===0?r.map((v,j)=>j===3?"SECRET_SEGMENT":v):r),7,"SEGMENTO_DESCONHECIDO",""],
   [fixture.map((r,i)=>i===0?r.map((v,j)=>j===9?"CONFIDENTIAL_CELL":v):r),7,"NUMERO_INVALIDO","campo=crédito tipo=string"],
   [fixture.map((r,i)=>i===0?r.map((v,j)=>j===0?0.5:v):r),7,"INTEIRO_INVALIDO","campo=grupo"],
@@ -127,7 +137,6 @@ for (const [data,count,code,detail] of diagnosticCases) {
   try { await assert.rejects(()=>jobsStage("validar_excel",async()=>parseJobsRows(data,count)),/BBC_STAGE:validar_excel:/); }
   finally { console.log=original; }
   assert(output.some(line=>line.includes("validacao="+code)&&line.includes(detail)),code);
-  assert(!output.join(" ").includes("SECRET_SEGMENT"));
-  assert(!output.join(" ").includes("CONFIDENTIAL_CELL"));
+  for (const secret of ["SECRET_COLLISION","SECRET_SEGMENT","CONFIDENTIAL_CELL"]) assert(!output.join(" ").includes(secret));
 }
-console.log("BB: motivos de rejeição validados sem expor células ou aceitar dados inválidos.");
+console.log("BB: deduplicação exata e bloqueio de conflitos, contagem e demais validações aprovados.");

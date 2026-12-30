@@ -1,0 +1,30 @@
+name: Disparo único BB autorizado 30-12-2026
+on:
+  push:
+    branches: [ops/bb-sync-once-20261230]
+    paths: ['.github/workflows/bb-sync-once-20261230.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  dispatch:
+    if: github.run_attempt == 1 && github.ref == 'refs/heads/ops/bb-sync-once-20261230'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Conferir versão publicada e disparar somente uma vez
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(gh api "repos/$GH_REPO/commits/main" --jq '.sha')"
+          test "$actual" = "9846ccfc4f879807b6294f7e8f9a105862128317"
+          active="$(gh api "repos/$GH_REPO/actions/workflows/sync-bb-consorcios.yml/runs?per_page=30" --jq '[.workflow_runs[] | select(.status != "completed")] | length')"
+          if [ "$active" != 0 ]; then
+            echo "Já há sincronização BB ativa; nenhum disparo adicional."
+            exit 1
+          fi
+          gh workflow run sync-bb-consorcios.yml --ref main -f automatic=false -f mode=full
+          echo "Solicitação de sincronização integral da versão publicada aceita."

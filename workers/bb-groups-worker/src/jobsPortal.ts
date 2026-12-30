@@ -282,6 +282,22 @@ export async function readJobsExport(page: Page) {
       validationError("Excel BBC+ não pôde ser lido.", rule);
     }
     console.log("[bb-jobs] contagem portal="+expectedCount+" xlsx="+(Array.isArray(data)?data.length:"não-array"));
+    if (Array.isArray(data) && data.length === expectedCount) {
+      const known = new Map<string, unknown[]>();
+      let identical=0, conflicting=0;
+      const columns=["grupo","prazo","vagas","segmento","bem","bem_ref","taxa_adm","fundo_reserva","seguro","credito","parcela","assembleia","vencimento","min_contemplacao","parcela_futura"];
+      const differences=new Set<string>();
+      for (const r of data) {
+        if(!Array.isArray(r)||r.length!==15)continue;
+        const key=[String(r[3]).trim(),String(r[0]).padStart(6,"0"),String(r[4]).padStart(5,"0"),r[1],r[6],r[7],r[8],r[9],r[10]].join(":");
+        const prior=known.get(key);
+        if (!prior) { known.set(key,r); continue; }
+        const diff=columns.filter((_,i)=>!Object.is(prior[i],r[i]));
+        if(diff.length===0) identical++;
+        else { conflicting++; diff.forEach(c=>differences.add(c)); }
+      }
+      console.log("[bb-jobs] colisoes_identicas="+identical+" colisoes_divergentes="+conflicting+" campos_divergentes="+[...differences].sort().join(","));
+    }
     const rows=parseJobsRows(data,expectedCount);
     console.log("[bb-jobs] Excel validado: "+rows.length+" registros.");
     return rows;

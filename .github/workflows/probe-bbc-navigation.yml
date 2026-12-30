@@ -1,6 +1,11 @@
 name: Diagnóstico BBC+ de navegação
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - diagnostic/bb-xlsx-20261230
+    paths:
+      - '.github/workflows/probe-bbc-navigation.yml'
 permissions:
   contents: read
 jobs:

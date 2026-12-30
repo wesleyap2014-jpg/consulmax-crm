@@ -108,3 +108,26 @@ await openJobsSalesPage(tablePage,portal.hostname);
 await assert.rejects(()=>openJobsSalesPage({...tablePage,url:()=>"https://example.invalid"},portal.hostname),/Destino inesperado/);
 await assert.rejects(()=>openJobsSalesPage({...tablePage,url:()=>portal.href,getByRole:()=>({first:()=>({waitFor:async()=>{},getAttribute:async()=>"/cartas?adm=OTHER"})})},portal.hostname),/Destino inesperado/);
 console.log("BBC+: navegação pelo link real e validação de origem e administradora aprovadas.");
+
+
+// Diagnostics must preserve fail-closed validation and never expose cell values.
+const diagnosticCases = [
+  [fixture,8,"CONTAGEM_DIVERGENTE","portal=8 xlsx=7"],
+  [fixture.slice(1),6,"SEGMENTO_AUSENTE","categorias_presentes=6 categorias_esperadas=7"],
+  [[...fixture,fixture[0]],8,"DUPLICADO",""],
+  [fixture.map((r,i)=>i===0?r.map((v,j)=>j===3?"SECRET_SEGMENT":v):r),7,"SEGMENTO_DESCONHECIDO",""],
+  [fixture.map((r,i)=>i===0?r.map((v,j)=>j===9?"CONFIDENTIAL_CELL":v):r),7,"NUMERO_INVALIDO","campo=crédito tipo=string"],
+  [fixture.map((r,i)=>i===0?r.map((v,j)=>j===0?0.5:v):r),7,"INTEIRO_INVALIDO","campo=grupo"],
+  [fixture.map((r,i)=>i===0?r.map((v,j)=>j===5?"":v):r),7,"BEM_REF_AUSENTE",""],
+  [fixture.map((r,i)=>i===0?r.slice(0,14):r),7,"LINHA_INVALIDA","colunas=14"],
+];
+for (const [data,count,code,detail] of diagnosticCases) {
+  const output=[]; const original=console.log;
+  console.log=(...args)=>output.push(args.join(" "));
+  try { await assert.rejects(()=>jobsStage("validar_excel",async()=>parseJobsRows(data,count)),/BBC_STAGE:validar_excel:/); }
+  finally { console.log=original; }
+  assert(output.some(line=>line.includes("validacao="+code)&&line.includes(detail)),code);
+  assert(!output.join(" ").includes("SECRET_SEGMENT"));
+  assert(!output.join(" ").includes("CONFIDENTIAL_CELL"));
+}
+console.log("BB: motivos de rejeição validados sem expor células ou aceitar dados inválidos.");

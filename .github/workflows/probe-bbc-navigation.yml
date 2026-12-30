@@ -19,6 +19,13 @@ jobs:
       - name: Instalar worker
         working-directory: workers/bb-groups-worker
         run: npm ci
+      - name: Testar worker e validação de duplicatas
+        working-directory: workers/bb-groups-worker
+        run: |
+          python3 -m py_compile scripts/read-jobs-xlsx.py
+          npm run build
+          npm run test:group-identity
+          node scripts/test-jobs-export.mjs
       - name: Verificar navegação sem alterar dados
         working-directory: workers/bb-groups-worker
         env:
